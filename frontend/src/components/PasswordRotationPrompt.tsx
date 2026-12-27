@@ -1,10 +1,14 @@
 import { useState, type FormEvent } from 'react';
+import Visibility from '@mui/icons-material/Visibility';
+import VisibilityOff from '@mui/icons-material/VisibilityOff';
 import {
   Alert,
   Button,
   Card,
   CardContent,
   Collapse,
+  IconButton,
+  InputAdornment,
   Stack,
   TextField,
   Typography,
@@ -13,7 +17,9 @@ import { useTranslation } from 'react-i18next';
 
 import { changePassword } from '../api/auth';
 import { getApiErrorMessage } from '../api/client';
+import { PasswordRequirementsChecklist } from './PasswordRequirementsChecklist';
 import { useAuth } from '../hooks/useAuth';
+import { getPasswordValidationErrorKey, type PasswordPolicyKind } from '../utils/passwordPolicy';
 
 export function PasswordRotationPrompt() {
   const { t } = useTranslation();
@@ -22,6 +28,7 @@ export function PasswordRotationPrompt() {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPasswords, setShowPasswords] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -30,12 +37,16 @@ export function PasswordRotationPrompt() {
     return null;
   }
 
+  const passwordPolicy: PasswordPolicyKind =
+    user.role === 'citizen' ? 'citizen_pilot' : 'privileged';
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     setSuccess(null);
-    if (newPassword.length < 15) {
-      setError(t('validation.passwordMin'));
+    const pwErrorKey = getPasswordValidationErrorKey(newPassword, passwordPolicy);
+    if (pwErrorKey) {
+      setError(t(pwErrorKey));
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -91,24 +102,46 @@ export function PasswordRotationPrompt() {
               {error && <Alert severity="error">{error}</Alert>}
               <TextField
                 label={t('worker.currentPasswordLabel')}
-                type="password"
+                type={showPasswords ? 'text' : 'password'}
                 size="small"
                 required
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
+                slotProps={{
+                  input: {
+                    endAdornment: (
+                      <InputAdornment position="end">
+                        <IconButton
+                          aria-label={
+                            showPasswords ? t('auth.hidePassword') : t('auth.showPassword')
+                          }
+                          onClick={() => setShowPasswords((prev) => !prev)}
+                          edge="end"
+                        >
+                          {showPasswords ? <VisibilityOff /> : <Visibility />}
+                        </IconButton>
+                      </InputAdornment>
+                    ),
+                  },
+                }}
               />
               <TextField
                 label={t('worker.newPasswordLabel')}
-                type="password"
+                type={showPasswords ? 'text' : 'password'}
                 size="small"
                 required
-                helperText={t('auth.passwordHelp')}
+                helperText={
+                  passwordPolicy === 'citizen_pilot'
+                    ? t('auth.passwordPilotHelp')
+                    : t('auth.passwordHelp')
+                }
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
               />
+              <PasswordRequirementsChecklist password={newPassword} policy={passwordPolicy} />
               <TextField
                 label={t('auth.confirmPasswordLabel')}
-                type="password"
+                type={showPasswords ? 'text' : 'password'}
                 size="small"
                 required
                 value={confirmPassword}

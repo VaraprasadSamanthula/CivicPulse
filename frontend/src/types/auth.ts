@@ -32,6 +32,8 @@ export interface RegisterPayload {
 export interface RegistrationConfigResponse {
   registration_available: boolean;
   invite_code_required: boolean;
+  password_min_length?: number;
+  require_password_complexity?: boolean;
 }
 
 export interface RegisterResponse {

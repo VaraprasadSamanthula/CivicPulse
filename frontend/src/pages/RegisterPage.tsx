@@ -23,10 +23,12 @@ import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { fetchRegistrationConfig } from '../api/auth';
 import { getApiErrorMessage } from '../api/client';
 import { CivicPulseLogo } from '../components/CivicPulseLogo';
+import { PasswordRequirementsChecklist } from '../components/PasswordRequirementsChecklist';
 import { useAuth } from '../hooks/useAuth';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { ROUTE_PATHS } from '../routes/routePaths';
 import type { RegistrationConfigResponse } from '../types/auth';
+import { getPasswordValidationErrorKey, type PasswordPolicyKind } from '../utils/passwordPolicy';
 
 export function RegisterPage() {
   const { t } = useTranslation();
@@ -84,6 +86,10 @@ export function RegisterPage() {
       ? t('auth.registrationConfigError')
       : null;
   const regConfig = isOnline ? configState.config : null;
+  const passwordPolicy: PasswordPolicyKind =
+    regConfig && (regConfig.require_password_complexity ?? regConfig.invite_code_required)
+      ? 'citizen_pilot'
+      : 'privileged';
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -106,12 +112,9 @@ export function RegisterPage() {
       setErrorMessage(t('validation.emailInvalid'));
       return;
     }
-    if (password.length < 15) {
-      setErrorMessage(t('validation.passwordMin'));
-      return;
-    }
-    if (password.length > 128) {
-      setErrorMessage(t('validation.passwordMax'));
+    const passwordErrorKey = getPasswordValidationErrorKey(password, passwordPolicy);
+    if (passwordErrorKey) {
+      setErrorMessage(t(passwordErrorKey));
       return;
     }
     if (password !== confirmPassword) {
@@ -272,7 +275,11 @@ export function RegisterPage() {
                     fullWidth
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    helperText={t('auth.passwordHelp')}
+                    helperText={
+                      passwordPolicy === 'citizen_pilot'
+                        ? t('auth.passwordPilotHelp')
+                        : t('auth.passwordHelp')
+                    }
                     disabled={submitting}
                     slotProps={{
                       input: {
@@ -293,6 +300,11 @@ export function RegisterPage() {
                         ),
                       },
                     }}
+                  />
+
+                  <PasswordRequirementsChecklist
+                    password={password}
+                    policy={passwordPolicy}
                   />
 
                   <TextField

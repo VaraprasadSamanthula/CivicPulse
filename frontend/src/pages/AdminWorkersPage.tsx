@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import PersonAddOutlinedIcon from '@mui/icons-material/PersonAddOutlined';
+import Visibility from '@mui/icons-material/Visibility';
+import VisibilityOff from '@mui/icons-material/VisibilityOff';
 import {
   Alert,
   Box,
@@ -9,6 +11,8 @@ import {
   Chip,
   CircularProgress,
   Divider,
+  IconButton,
+  InputAdornment,
   MenuItem,
   Stack,
   Switch,
@@ -18,6 +22,7 @@ import {
 import { useTranslation } from 'react-i18next';
 
 import { getApiErrorMessage } from '../api/client';
+import { PasswordRequirementsChecklist } from '../components/PasswordRequirementsChecklist';
 import {
   fetchAdminDepartments,
   fetchAdminWorkers,
@@ -25,6 +30,7 @@ import {
   updateAdminWorker,
 } from '../api/phase5';
 import type { DepartmentManageItem, FieldWorkerManageItem } from '../types/phase5';
+import { getPasswordValidationErrorKey } from '../utils/passwordPolicy';
 
 export function AdminWorkersPage() {
   const { t } = useTranslation();
@@ -38,6 +44,7 @@ export function AdminWorkersPage() {
   const [email, setEmail] = useState('');
   const [departmentId, setDepartmentId] = useState('');
   const [initialPassword, setInitialPassword] = useState('');
+  const [showInitialPassword, setShowInitialPassword] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const reload = async () => {
@@ -74,8 +81,9 @@ export function AdminWorkersPage() {
     e.preventDefault();
     setError(null);
     setSuccess(null);
-    if (initialPassword.length < 15) {
-      setError(t('validation.passwordMin'));
+    const pwErrorKey = getPasswordValidationErrorKey(initialPassword, 'privileged');
+    if (pwErrorKey) {
+      setError(t(pwErrorKey));
       return;
     }
     setBusy(true);
@@ -166,14 +174,34 @@ export function AdminWorkersPage() {
               </TextField>
               <TextField
                 label={t('admin.workers.initialPasswordLabel')}
-                type="password"
+                type={showInitialPassword ? 'text' : 'password'}
                 required
                 fullWidth
                 helperText={t('auth.passwordHelp')}
                 value={initialPassword}
                 onChange={(e) => setInitialPassword(e.target.value)}
+                slotProps={{
+                  input: {
+                    endAdornment: (
+                      <InputAdornment position="end">
+                        <IconButton
+                          aria-label={
+                            showInitialPassword
+                              ? t('auth.hidePassword')
+                              : t('auth.showPassword')
+                          }
+                          onClick={() => setShowInitialPassword((prev) => !prev)}
+                          edge="end"
+                        >
+                          {showInitialPassword ? <VisibilityOff /> : <Visibility />}
+                        </IconButton>
+                      </InputAdornment>
+                    ),
+                  },
+                }}
               />
             </Stack>
+            <PasswordRequirementsChecklist password={initialPassword} policy="privileged" />
             <Box>
               <Button
                 type="submit"

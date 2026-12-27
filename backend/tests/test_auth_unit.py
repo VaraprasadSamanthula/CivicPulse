@@ -18,6 +18,7 @@ from app.core.security import (
     hash_password,
     hash_session_token,
     normalize_email,
+    rehash_verified_password,
     verify_dummy_password,
     verify_password,
     verify_pilot_invite_code,
@@ -211,7 +212,12 @@ def test_invite_registration_unit_endpoint_security_and_frontend_asset_scan() ->
         cfg = client.get("/api/auth/registration-config")
         assert cfg.status_code == 200
         assert cfg.headers.get("cache-control") == "no-store"
-        assert cfg.json() == {"registration_available": True, "invite_code_required": True}
+        assert cfg.json() == {
+            "registration_available": True,
+            "invite_code_required": True,
+            "password_min_length": 8,
+            "require_password_complexity": True,
+        }
         assert test_secret not in cfg.text
 
         csrf = client.get("/api/auth/csrf").json()["csrf_token"]
@@ -294,3 +300,38 @@ def test_invite_registration_unit_endpoint_security_and_frontend_asset_scan() ->
             text = js_file.read_text(encoding="utf-8", errors="ignore")
             assert test_secret not in text
             assert "PILOT_INVITE_CODE" not in text
+
+
+def test_citizen_pilot_and_privileged_password_policies() -> None:
+    """Citizen pilot requires >=8 chars + complexity + non-common; admin/worker/open requires >=15."""
+    # Citizen pilot rejects <8 chars, missing classes, and common weak patterns
+    invalid_citizen_cases = [
+        ("Short#1", "at least 8 characters"),
+        ("pilot#123", "uppercase letter"),
+        ("PILOT#123", "lowercase letter"),
+        ("PilotPass#!", "number"),
+        ("PilotPass12", "special character"),
+        ("Password@123", "too common"),
+        ("Qwerty@123", "too common"),
+        ("CivicPulse@1", "too common"),
+        ("Aa1!Aa1!", "too common"),
+    ]
+    for bad_pw, expected_msg in invalid_citizen_cases:
+        with pytest.raises(PasswordPolicyError, match=expected_msg):
+            hash_password(bad_pw, policy="citizen_pilot")
+
+    # Valid citizen pilot passwords (8+ chars and long passphrases) succeed
+    for good_pw in ("MyTown#26", "Rao!2026a", "Citizen-Pilot-Passphrase-Manager-2026!"):
+        hashed = hash_password(good_pw, policy="citizen_pilot")
+        assert hashed.startswith("$argon2id$")
+        assert verify_password(good_pw, hashed) == (True, False)
+
+    # Admin / worker / unrestricted open registration preserves 15-char minimum
+    with pytest.raises(PasswordPolicyError, match="at least 15 characters"):
+        hash_password("MyTown#26", policy="privileged")
+
+    assert hash_password("Admin-Passphrase-2026!", policy="privileged").startswith("$argon2id$")
+
+    # Rehash helper preserves login compatibility for legacy passwords without applying composition checks
+    legacy_hash = rehash_verified_password("legacyonlylowercase")
+    assert verify_password("legacyonlylowercase", legacy_hash)[0] is True

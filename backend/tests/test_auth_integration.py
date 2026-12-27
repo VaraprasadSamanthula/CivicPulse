@@ -483,7 +483,12 @@ def test_invite_registration_modes_and_security_controls(
 
     cfg_res = client.get("/api/auth/registration-config")
     assert cfg_res.status_code == 200
-    assert cfg_res.json() == {"registration_available": True, "invite_code_required": True}
+    assert cfg_res.json() == {
+        "registration_available": True,
+        "invite_code_required": True,
+        "password_min_length": 8,
+        "require_password_complexity": True,
+    }
     assert unit_invite_secret not in cfg_res.text
 
     csrf = _get_pre_auth_csrf(client)
@@ -553,6 +558,8 @@ def test_invite_registration_modes_and_security_controls(
     assert client.get("/api/auth/registration-config").json() == {
         "registration_available": False,
         "invite_code_required": False,
+        "password_min_length": 15,
+        "require_password_complexity": False,
     }
     blocked = client.post(
         "/api/auth/register",
@@ -582,6 +589,8 @@ def test_invite_registration_modes_and_security_controls(
     assert client.get("/api/auth/registration-config").json() == {
         "registration_available": False,
         "invite_code_required": False,
+        "password_min_length": 15,
+        "require_password_complexity": False,
     }
     fail_closed_res = client.post(
         "/api/auth/register",
@@ -593,3 +602,115 @@ def test_invite_registration_modes_and_security_controls(
         },
     )
     assert fail_closed_res.status_code == 403
+
+
+def test_citizen_pilot_password_policy_and_legacy_login_compat(
+    auth_client: tuple[TestClient, Session],
+) -> None:
+    """Invite pilot enforces 8-char complexity + weak rejection, keeps 15-char for admin/worker/open, and preserves legacy login."""
+    client, db = auth_client
+    base_settings = get_settings()
+    unit_invite_secret = f"Policy-Test-Invite-{uuid.uuid4().hex[:8]}"
+
+    invite_settings: Settings = base_settings.model_copy(
+        update={
+            "ENVIRONMENT": "production",
+            "AUTH_CSRF_SECRET": "P" * 40,
+            "COOKIE_SECURE": False,
+            "REGISTRATION_MODE": "invite",
+            "PILOT_INVITE_CODE": unit_invite_secret,
+        }
+    )
+    app.dependency_overrides[get_settings] = lambda: invite_settings
+    auth_rate_limiter.reset()
+
+    csrf = _get_pre_auth_csrf(client)
+    weak_email = f"policy.weak.{uuid.uuid4().hex[:6]}@example.com"
+    for bad_pw in ("Short#1", "pilot#123", "PILOT#123", "PilotPass#!", "PilotPass12", "Password@123"):
+        auth_rate_limiter.reset()
+        r = client.post(
+            "/api/auth/register",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "full_name": "Policy Tester",
+                "email": weak_email,
+                "password": bad_pw,
+                "invite_code": unit_invite_secret,
+            },
+        )
+        assert r.status_code == 422, f"Expected 422 for {bad_pw!r}, got {r.status_code}"
+
+    # Valid 9-char citizen pilot password succeeds and signs in
+    pilot_email = f"policy.ok.{uuid.uuid4().hex[:6]}@example.com"
+    pilot_pw = "MyTown#26"
+    auth_rate_limiter.reset()
+    ok_res = client.post(
+        "/api/auth/register",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "full_name": "Pilot Citizen",
+            "email": pilot_email,
+            "password": pilot_pw,
+            "invite_code": unit_invite_secret,
+        },
+    )
+    assert ok_res.status_code == 201
+    login_ok = client.post(
+        "/api/auth/login",
+        headers={"X-CSRF-Token": _get_pre_auth_csrf(client)},
+        json={"email": pilot_email, "password": pilot_pw},
+    )
+    assert login_ok.status_code == 200
+
+    # Unrestricted open registration keeps 15-char minimum
+    open_settings: Settings = base_settings.model_copy(
+        update={"ENVIRONMENT": "test", "REGISTRATION_MODE": "open"}
+    )
+    app.dependency_overrides[get_settings] = lambda: open_settings
+    auth_rate_limiter.reset()
+    open_short = client.post(
+        "/api/auth/register",
+        headers={"X-CSRF-Token": _get_pre_auth_csrf(client)},
+        json={
+            "full_name": "Open User",
+            "email": f"open.{uuid.uuid4().hex[:6]}@example.com",
+            "password": pilot_pw,
+        },
+    )
+    assert open_short.status_code == 422
+
+    # Admin & field_worker provisioning preserve 15-char minimum
+    seed_reference_data(db)
+    db.flush()
+    for role, dept in ((UserRole.ADMIN, None), (UserRole.FIELD_WORKER, "Roads & Public Works")):
+        with pytest.raises(ProvisioningError, match="15"):
+            provision_privileged_user(
+                db,
+                full_name="Short Priv",
+                email=f"priv.{role.value}.{uuid.uuid4().hex[:6]}@example.com",
+                password=pilot_pw,
+                role=role,
+                department_identifier=dept,
+            )
+
+    # Existing legacy user without uppercase/special character still logs in cleanly
+    from app.core.security import rehash_verified_password
+
+    legacy_email = f"legacy.{uuid.uuid4().hex[:6]}@example.com"
+    legacy_pw = "alllowercaselegacypassword"
+    db.add(
+        User(
+            full_name="Legacy Citizen",
+            email=legacy_email,
+            password_hash=rehash_verified_password(legacy_pw),
+            role=UserRole.CITIZEN.value,
+            is_active=True,
+        )
+    )
+    db.flush()
+    legacy_login = client.post(
+        "/api/auth/login",
+        headers={"X-CSRF-Token": _get_pre_auth_csrf(client)},
+        json={"email": legacy_email, "password": legacy_pw},
+    )
+    assert legacy_login.status_code == 200

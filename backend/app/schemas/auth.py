@@ -16,7 +16,7 @@ class RegisterRequest(BaseModel):
 
     full_name: str = Field(..., min_length=2, max_length=150)
     email: EmailStr = Field(..., max_length=255)
-    password: str = Field(..., min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH)
+    password: str = Field(..., min_length=1, max_length=PASSWORD_MAX_LENGTH)
     invite_code: str | None = Field(default=None, max_length=128)
 
     @field_validator("full_name")
@@ -64,6 +64,8 @@ class RegistrationConfigResponse(BaseModel):
 
     registration_available: bool
     invite_code_required: bool
+    password_min_length: int
+    require_password_complexity: bool
 
 
 class RegisterResponse(BaseModel):
@@ -100,6 +102,4 @@ class ChangePasswordRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     current_password: str = Field(..., min_length=1, max_length=PASSWORD_MAX_LENGTH)
-    new_password: str = Field(
-        ..., min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH
-    )
+    new_password: str = Field(..., min_length=1, max_length=PASSWORD_MAX_LENGTH)

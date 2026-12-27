@@ -2,16 +2,102 @@
 
 import hashlib
 import hmac
+import re
 import secrets
 import time
+from typing import Literal
 import uuid
 
 from argon2 import PasswordHasher, Type
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
 PASSWORD_MIN_LENGTH = 15
+CITIZEN_PILOT_PASSWORD_MIN_LENGTH = 8
 PASSWORD_MAX_LENGTH = 128
 PILOT_INVITE_MIN_LENGTH = 12
+
+PasswordPolicyKind = Literal["privileged", "citizen_pilot"]
+
+_SPECIAL_CHAR_RE = re.compile(r"[^A-Za-z0-9\s]")
+
+# Curated static deny-list of commonly used or easily guessed passwords & cores.
+_COMMON_WEAK_PASSWORDS = frozenset(
+    {
+        "password",
+        "password1",
+        "password12",
+        "password123",
+        "password@1",
+        "password@123",
+        "p@ssword",
+        "p@ssw0rd",
+        "passw0rd",
+        "pass@123",
+        "pass@1234",
+        "qwerty",
+        "qwerty123",
+        "qwerty@123",
+        "admin",
+        "admin123",
+        "admin@123",
+        "admin@1234",
+        "welcome",
+        "welcome1",
+        "welcome@1",
+        "welcome@123",
+        "civicpulse",
+        "civicpulse1",
+        "civicpulse123",
+        "civicpulse@1",
+        "civicpulse@123",
+        "test1234",
+        "test@123",
+        "test@1234",
+        "demo@123",
+        "demo@1234",
+        "user@123",
+        "letmein",
+        "changeme",
+        "iloveyou",
+        "12345678",
+        "123456789",
+        "1234567890",
+        "abc12345",
+        "abcd1234",
+        "india@123",
+    }
+)
+
+_WEAK_ALPHA_CORES = frozenset(
+    {
+        "password",
+        "passwrd",
+        "pass",
+        "qwerty",
+        "qwertyui",
+        "qwertyuiop",
+        "admin",
+        "administrator",
+        "welcome",
+        "civicpulse",
+        "letmein",
+        "changeme",
+        "iloveyou",
+        "test",
+        "testing",
+        "demo",
+        "sample",
+        "user",
+        "citizen",
+        "worker",
+        "asdf",
+        "asdfgh",
+        "zxcvbn",
+        "abcdef",
+        "abcdefgh",
+        "india",
+    }
+)
 
 # OWASP-aligned Argon2id parameters tuned for safe execution on 512 MB free-tier containers.
 _password_hasher = PasswordHasher(
@@ -36,22 +122,86 @@ def normalize_email(email: str) -> str:
     return email.strip().lower()
 
 
-def validate_password_policy(password: str) -> None:
-    """Validate minimum and maximum password length without truncating credentials."""
-    if len(password) < PASSWORD_MIN_LENGTH:
-        raise PasswordPolicyError(
-            f"Password must be at least {PASSWORD_MIN_LENGTH} characters long."
-        )
+def _is_common_weak_password(password: str) -> bool:
+    """Return True if password matches common/predictable patterns or has very low variety."""
+    lowered = password.strip().lower()
+    if lowered in _COMMON_WEAK_PASSWORDS:
+        return True
+    if len(set(password)) <= 4:
+        return True
+    alpha_core = "".join(ch for ch in lowered if ch.isalpha())
+    if alpha_core in _WEAK_ALPHA_CORES and len(password) < PASSWORD_MIN_LENGTH:
+        return True
+    if len(password) < PASSWORD_MIN_LENGTH and (
+        "123456" in lowered or "abcdef" in lowered or "qwerty" in lowered
+    ):
+        return True
+    return False
+
+
+def validate_password_policy(
+    password: str,
+    *,
+    policy: PasswordPolicyKind = "privileged",
+) -> None:
+    """Validate password strength according to role/registration policy without truncation."""
     if len(password) > PASSWORD_MAX_LENGTH:
         raise PasswordPolicyError(
             f"Password must not exceed {PASSWORD_MAX_LENGTH} characters."
         )
 
+    if policy == "citizen_pilot":
+        if len(password) < CITIZEN_PILOT_PASSWORD_MIN_LENGTH:
+            raise PasswordPolicyError(
+                f"Password must be at least {CITIZEN_PILOT_PASSWORD_MIN_LENGTH} characters long."
+            )
+        if not any(ch.isupper() for ch in password):
+            raise PasswordPolicyError(
+                "Password must include at least one uppercase letter."
+            )
+        if not any(ch.islower() for ch in password):
+            raise PasswordPolicyError(
+                "Password must include at least one lowercase letter."
+            )
+        if not any(ch.isdigit() for ch in password):
+            raise PasswordPolicyError(
+                "Password must include at least one number."
+            )
+        if not _SPECIAL_CHAR_RE.search(password):
+            raise PasswordPolicyError(
+                "Password must include at least one special character."
+            )
+        if _is_common_weak_password(password):
+            raise PasswordPolicyError(
+                "This password is too common or easily guessed. Please choose a stronger password."
+            )
+        return
 
-def hash_password(password: str) -> str:
+    if len(password) < PASSWORD_MIN_LENGTH:
+        raise PasswordPolicyError(
+            f"Password must be at least {PASSWORD_MIN_LENGTH} characters long."
+        )
+    if _is_common_weak_password(password):
+        raise PasswordPolicyError(
+            "This password is too common or easily guessed. Please choose a stronger password."
+        )
+
+
+def hash_password(
+    password: str,
+    *,
+    policy: PasswordPolicyKind = "privileged",
+) -> str:
     """Hash a validated password with Argon2id."""
-    validate_password_policy(password)
+    validate_password_policy(password, policy=policy)
     return _password_hasher.hash(password)
+
+
+def rehash_verified_password(plain_password: str) -> str:
+    """Rehash an already-verified password without applying new composition rules during login."""
+    if not plain_password or len(plain_password) > PASSWORD_MAX_LENGTH:
+        raise PasswordPolicyError("Invalid password length for rehash.")
+    return _password_hasher.hash(plain_password)
 
 
 def verify_password(plain_password: str, password_hash: str) -> tuple[bool, bool]:

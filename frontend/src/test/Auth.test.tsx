@@ -260,6 +260,91 @@ describe('CivicPulse Authentication, RBAC & Multilingual UI', () => {
     window.localStorage.removeItem('civicpulse_language');
   });
 
+  it('shows real-time green password checklist, blocks weak/incomplete passwords, and accepts valid pilot password', { timeout: 15000 }, async () => {
+    vi.spyOn(authApi, 'fetchCurrentUser').mockRejectedValue(
+      new Error('Unauthenticated'),
+    );
+    vi.spyOn(authApi, 'fetchRegistrationConfig').mockResolvedValue({
+      registration_available: true,
+      invite_code_required: true,
+      password_min_length: 8,
+      require_password_complexity: true,
+    });
+    const registerSpy = vi.spyOn(authApi, 'registerCitizen').mockResolvedValue({
+      user: CITIZEN_USER,
+      message: 'Account created successfully.',
+    });
+
+    const user = userEvent.setup();
+    renderApp('/register');
+
+    const inviteInput = await screen.findByLabelText(/Pilot Invite Code/i);
+    await user.type(inviteInput, 'Test-Only-Pilot-Code-2026');
+    await user.type(screen.getByLabelText(/Full Name/i), 'Asha Citizen');
+    await user.type(screen.getByLabelText(/Email Address/i), 'asha@example.com');
+
+    const pwInput = screen.getByLabelText(/^Password/i);
+    const confirmInput = screen.getByLabelText(/Confirm Password/i);
+
+    //Checklist initially unmet
+    expect(screen.getByText('At least 8 characters').closest('li')).toHaveAttribute('data-met', 'false');
+
+    // Type lowercase-only <8 chars -> missing length/upper/number/special
+    await user.type(pwInput, 'abc');
+    expect(screen.getByText('At least one lowercase letter (a-z)').closest('li')).toHaveAttribute('data-met', 'true');
+    expect(screen.getByText('At least 8 characters').closest('li')).toHaveAttribute('data-met', 'false');
+
+    await user.type(confirmInput, 'abc');
+    await user.click(screen.getByRole('button', { name: 'Create Account' }));
+    expect(await screen.findByText(/Password must be at least 8 characters long/i)).toBeInTheDocument();
+    expect(registerSpy).not.toHaveBeenCalled();
+
+    // Missing uppercase check
+    await user.clear(pwInput);
+    await user.clear(confirmInput);
+    await user.type(pwInput, 'pilot#123');
+    await user.type(confirmInput, 'pilot#123');
+    await user.click(screen.getByRole('button', { name: 'Create Account' }));
+    expect(
+      await screen.findByText('Password must include at least one uppercase letter.'),
+    ).toBeInTheDocument();
+
+    // Common weak password rejected with warning
+    await user.clear(pwInput);
+    await user.clear(confirmInput);
+    await user.type(pwInput, 'Password@123');
+    await user.type(confirmInput, 'Password@123');
+    await user.click(screen.getByRole('button', { name: 'Create Account' }));
+    expect(screen.getAllByText(/too common or easily guessed/i).length).toBeGreaterThanOrEqual(1);
+    expect(registerSpy).not.toHaveBeenCalled();
+
+    // Valid citizen pilot password satisfies all 5 green checkmarks and submits cleanly
+    await user.clear(pwInput);
+    await user.clear(confirmInput);
+    await user.type(pwInput, 'MyTown#26');
+    await user.type(confirmInput, 'MyTown#26');
+
+    expect(screen.getByText('At least 8 characters').closest('li')).toHaveAttribute('data-met', 'true');
+    expect(screen.getByText('At least one uppercase letter (A-Z)').closest('li')).toHaveAttribute('data-met', 'true');
+    expect(screen.getByText('At least one lowercase letter (a-z)').closest('li')).toHaveAttribute('data-met', 'true');
+    expect(screen.getByText('At least one number (0-9)').closest('li')).toHaveAttribute('data-met', 'true');
+    expect(screen.getByText(/At least one special character/i).closest('li')).toHaveAttribute('data-met', 'true');
+
+    // Toggle password visibility remains functional
+    await user.click(screen.getByRole('button', { name: /Show password/i }));
+    expect(pwInput).toHaveAttribute('type', 'text');
+
+    await user.click(screen.getByRole('button', { name: 'Create Account' }));
+    await waitFor(() => {
+      expect(registerSpy).toHaveBeenCalledWith({
+        full_name: 'Asha Citizen',
+        email: 'asha@example.com',
+        password: 'MyTown#26',
+        invite_code: 'Test-Only-Pilot-Code-2026',
+      });
+    });
+  });
+
   it('restores authenticated session, blocks unauthorized role portal, and logs out cleanly', async () => {
     vi.spyOn(authApi, 'fetchCurrentUser').mockResolvedValue({
       user: CITIZEN_USER,

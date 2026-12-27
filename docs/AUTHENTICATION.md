@@ -11,7 +11,10 @@ JWT tokens and browser storage (`localStorage` / `sessionStorage`) are intention
 ## 2. Password Policy & Hashing
 
 - **Algorithm:** Argon2id (`time_cost=3`, `memory_cost=65536` [64 MiB], `parallelism=2`, `hash_len=32`, `salt_len=16`).
-- **Policy:** Minimum **15 characters**, maximum **128 characters** (no silent truncation; passphrases and password managers are encouraged).
+- **Policy:**
+  - **Invite-Only Pilot Citizens (`REGISTRATION_MODE=invite`):** Minimum **8 characters**, maximum **128 characters**, requiring at least one uppercase letter, lowercase letter, number, and special character, while rejecting common/easily guessed passwords.
+  - **Administrators, Field Workers & Unrestricted Public Registration (`REGISTRATION_MODE=open`):** Minimum **15 characters**, maximum **128 characters** (no silent truncation; passphrases and password managers are encouraged).
+  - **Login Compatibility:** Existing accounts authenticate cleanly without retroactive composition rejection (`rehash_verified_password` refreshes outdated Argon2id parameters without re-running registration composition checks).
 - **Email Normalization:** All emails are validated via `EmailStr` (`email-validator`), trimmed, and lowercased (`email = lower(email)` enforced in ORM and PostgreSQL `CHECK` constraint).
 - **Timing Equalization & Automatic Rehashing:** Unknown login emails execute comparable Argon2id work against a dummy hash, and logins with outdated Argon2 parameters automatically rehash on success.
 

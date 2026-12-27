@@ -18,12 +18,14 @@ from app.core.config import Settings, get_settings
 from app.core.rate_limit import auth_rate_limiter, enforce_rate_limit, resolve_client_ip
 from app.core.security import (
     PasswordPolicyError,
+    PasswordPolicyKind,
     create_pre_auth_csrf_token,
     create_session_csrf_token,
     generate_session_token,
     hash_password,
     hash_session_token,
     normalize_email,
+    rehash_verified_password,
     verify_dummy_password,
     verify_password,
     verify_pilot_invite_code,
@@ -94,9 +96,12 @@ def get_registration_config(
 ) -> RegistrationConfigResponse:
     """Return secret-free citizen registration availability status."""
     _apply_no_store_headers(response)
+    invite_required = settings.invite_code_required
     return RegistrationConfigResponse(
         registration_available=settings.registration_available,
-        invite_code_required=settings.invite_code_required,
+        invite_code_required=invite_required,
+        password_min_length=8 if invite_required else 15,
+        require_password_complexity=invite_required,
     )
 
 
@@ -145,8 +150,11 @@ def register_citizen(
         )
 
     normalized_email = normalize_email(str(payload.email))
+    password_policy: PasswordPolicyKind = (
+        "citizen_pilot" if settings.invite_code_required else "privileged"
+    )
     try:
-        password_hash = hash_password(payload.password)
+        password_hash = hash_password(payload.password, policy=password_policy)
     except PasswordPolicyError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -251,7 +259,7 @@ def login_user(
     auth_rate_limiter.clear_key(acct_bucket)
 
     if needs_rehash:
-        user.password_hash = hash_password(payload.password)
+        user.password_hash = rehash_verified_password(payload.password)
 
     # Mitigate session fixation by revoking any prior active session on the incoming cookie.
     now_utc = datetime.now(timezone.utc)
@@ -411,8 +419,13 @@ def change_password(
             detail="Current password is incorrect.",
         )
 
+    password_policy: PasswordPolicyKind = (
+        "citizen_pilot"
+        if ctx.user.role == UserRole.CITIZEN.value and settings.effective_registration_mode != "open"
+        else "privileged"
+    )
     try:
-        ctx.user.password_hash = hash_password(payload.new_password)
+        ctx.user.password_hash = hash_password(payload.new_password, policy=password_policy)
     except PasswordPolicyError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
