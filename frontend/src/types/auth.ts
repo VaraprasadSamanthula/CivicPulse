@@ -26,6 +26,12 @@ export interface RegisterPayload {
   full_name: string;
   email: string;
   password: string;
+  invite_code?: string;
+}
+
+export interface RegistrationConfigResponse {
+  registration_available: boolean;
+  invite_code_required: boolean;
 }
 
 export interface RegisterResponse {

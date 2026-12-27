@@ -9,12 +9,23 @@ import type {
   PortalKey,
   RegisterPayload,
   RegisterResponse,
+  RegistrationConfigResponse,
 } from '../types/auth';
 
 export async function fetchPreAuthCsrfToken(): Promise<string> {
   const response = await apiClient.get<CsrfTokenResponse>('/auth/csrf');
   setCsrfToken(response.data.csrf_token);
   return response.data.csrf_token;
+}
+
+export async function fetchRegistrationConfig(
+  signal?: AbortSignal,
+): Promise<RegistrationConfigResponse> {
+  const response = await apiClient.get<RegistrationConfigResponse>(
+    '/auth/registration-config',
+    { signal },
+  );
+  return response.data;
 }
 
 export async function registerCitizen(

@@ -41,6 +41,10 @@ services:
         value: "5"
       - key: SUPABASE_STORAGE_BUCKET
         value: complaint-images
+      - key: REGISTRATION_MODE
+        value: invite
+      - key: PILOT_INVITE_CODE
+        sync: false
       - key: ALLOWED_ORIGINS
         sync: false
       - key: AUTH_CSRF_SECRET

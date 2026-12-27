@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.rate_limit import auth_rate_limiter
 from app.core.security import hash_password, hash_session_token
 from app.db.seed import seed_reference_data
@@ -44,12 +44,17 @@ def auth_client() -> Generator[tuple[TestClient, Session], None, None]:
     def _override_get_db() -> Generator[Session, None, None]:
         yield db_session
 
+    open_dev_settings = settings.model_copy(
+        update={"ENVIRONMENT": "test", "REGISTRATION_MODE": "open"}
+    )
     app.dependency_overrides[get_db] = _override_get_db
+    app.dependency_overrides[get_settings] = lambda: open_dev_settings
     client = TestClient(app)
     try:
         yield client, db_session
     finally:
         app.dependency_overrides.pop(get_db, None)
+        app.dependency_overrides.pop(get_settings, None)
         auth_rate_limiter.reset()
         db_session.close()
         if outer_tx.is_active:
@@ -454,3 +459,137 @@ def test_session_cleanup_removes_expired_and_revoked_sessions(
     assert active_sess.id in remaining_ids
     assert expired_sess.id not in remaining_ids
     assert revoked_sess.id not in remaining_ids
+
+
+def test_invite_registration_modes_and_security_controls(
+    auth_client: tuple[TestClient, Session],
+) -> None:
+    """Verify invite, disabled, and fail-closed registration modes against live PostgreSQL."""
+    client, db = auth_client
+    base_settings = get_settings()
+    unit_invite_secret = f"Integration-Test-Invite-{uuid.uuid4().hex[:8]}"
+
+    # 1. Invite mode: missing/wrong rejected, valid creates citizen only, role escalation rejected
+    invite_settings: Settings = base_settings.model_copy(
+        update={
+            "ENVIRONMENT": "production",
+            "AUTH_CSRF_SECRET": "I" * 40,
+            "COOKIE_SECURE": False,
+            "REGISTRATION_MODE": "invite",
+            "PILOT_INVITE_CODE": unit_invite_secret,
+        }
+    )
+    app.dependency_overrides[get_settings] = lambda: invite_settings
+
+    cfg_res = client.get("/api/auth/registration-config")
+    assert cfg_res.status_code == 200
+    assert cfg_res.json() == {"registration_available": True, "invite_code_required": True}
+    assert unit_invite_secret not in cfg_res.text
+
+    csrf = _get_pre_auth_csrf(client)
+    pw = "CivicPulse-Invite-Citizen-2026!"
+
+    bad_email = f"uninvited.{uuid.uuid4().hex[:8]}@example.com"
+    miss_res = client.post(
+        "/api/auth/register",
+        headers={"X-CSRF-Token": csrf},
+        json={"full_name": "No Invite", "email": bad_email, "password": pw},
+    )
+    assert miss_res.status_code == 403
+    assert db.execute(select(User.id).where(User.email == bad_email)).scalar_one_or_none() is None
+
+    wrong_res = client.post(
+        "/api/auth/register",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "full_name": "Wrong Invite",
+            "email": bad_email,
+            "password": pw,
+            "invite_code": "wrong-code-attempt",
+        },
+    )
+    assert wrong_res.status_code == 403
+    assert unit_invite_secret not in wrong_res.text
+    assert db.execute(select(User.id).where(User.email == bad_email)).scalar_one_or_none() is None
+
+    # Valid invite code cannot be used to register admin or field_worker
+    for forbidden_role in ("admin", "field_worker"):
+        esc = client.post(
+            "/api/auth/register",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "full_name": "Esc Role",
+                "email": bad_email,
+                "password": pw,
+                "invite_code": unit_invite_secret,
+                "role": forbidden_role,
+            },
+        )
+        assert esc.status_code == 422
+
+    # Valid invite code registers citizen
+    ok_email = f"invited.{uuid.uuid4().hex[:8]}@example.com"
+    ok_res = client.post(
+        "/api/auth/register",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "full_name": "Invited Citizen",
+            "email": ok_email,
+            "password": pw,
+            "invite_code": unit_invite_secret,
+        },
+    )
+    assert ok_res.status_code == 201
+    assert ok_res.json()["user"]["role"] == "citizen"
+    assert unit_invite_secret not in ok_res.text
+
+    # 2. Disabled mode blocks new signups while preserving login for existing citizens
+    disabled_settings: Settings = invite_settings.model_copy(
+        update={"REGISTRATION_MODE": "disabled"}
+    )
+    app.dependency_overrides[get_settings] = lambda: disabled_settings
+    auth_rate_limiter.reset()
+
+    assert client.get("/api/auth/registration-config").json() == {
+        "registration_available": False,
+        "invite_code_required": False,
+    }
+    blocked = client.post(
+        "/api/auth/register",
+        headers={"X-CSRF-Token": _get_pre_auth_csrf(client)},
+        json={
+            "full_name": "Blocked User",
+            "email": f"blocked.{uuid.uuid4().hex[:8]}@example.com",
+            "password": pw,
+            "invite_code": unit_invite_secret,
+        },
+    )
+    assert blocked.status_code == 403
+
+    existing_login = client.post(
+        "/api/auth/login",
+        headers={"X-CSRF-Token": _get_pre_auth_csrf(client)},
+        json={"email": ok_email, "password": pw},
+    )
+    assert existing_login.status_code == 200
+    assert existing_login.json()["user"]["email"] == ok_email
+
+    # 3. Production fail-closed when PILOT_INVITE_CODE is unset in invite mode
+    fail_closed_settings: Settings = invite_settings.model_copy(
+        update={"REGISTRATION_MODE": "invite", "PILOT_INVITE_CODE": ""}
+    )
+    app.dependency_overrides[get_settings] = lambda: fail_closed_settings
+    assert client.get("/api/auth/registration-config").json() == {
+        "registration_available": False,
+        "invite_code_required": False,
+    }
+    fail_closed_res = client.post(
+        "/api/auth/register",
+        headers={"X-CSRF-Token": _get_pre_auth_csrf(client)},
+        json={
+            "full_name": "Blocked Fail Closed",
+            "email": f"fc.{uuid.uuid4().hex[:8]}@example.com",
+            "password": pw,
+        },
+    )
+    assert fail_closed_res.status_code == 403

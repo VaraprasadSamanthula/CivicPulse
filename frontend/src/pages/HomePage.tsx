@@ -156,8 +156,11 @@ export function HomePage() {
               </Stack>
 
               <Divider sx={{ mb: 2 }} />
-              <Typography variant="body2" color="text.secondary">
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
                 <strong>{t('home.foundationNoteLabel')}</strong> {t('home.foundationNote')}
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                <strong>{t('home.demoNoticeLabel')}</strong> {t('home.demoNotice')}
               </Typography>
             </CardContent>
           </Card>

@@ -26,6 +26,7 @@ from app.core.security import (
     normalize_email,
     verify_dummy_password,
     verify_password,
+    verify_pilot_invite_code,
     verify_session_csrf_token,
 )
 from app.db.session import get_db
@@ -40,6 +41,7 @@ from app.schemas.auth import (
     LogoutResponse,
     RegisterRequest,
     RegisterResponse,
+    RegistrationConfigResponse,
     SafeUserResponse,
 )
 
@@ -80,6 +82,24 @@ def get_csrf_token(
     return CsrfTokenResponse(csrf_token=token)
 
 
+@router.get(
+    "/registration-config",
+    response_model=RegistrationConfigResponse,
+    summary="Check public citizen registration availability",
+    description="Returns non-sensitive flags indicating whether registration is open or requires a pilot invite code.",
+)
+def get_registration_config(
+    response: Response,
+    settings: Settings = Depends(get_settings),
+) -> RegistrationConfigResponse:
+    """Return secret-free citizen registration availability status."""
+    _apply_no_store_headers(response)
+    return RegistrationConfigResponse(
+        registration_available=settings.registration_available,
+        invite_code_required=settings.invite_code_required,
+    )
+
+
 @router.post(
     "/register",
     response_model=RegisterResponse,
@@ -95,7 +115,7 @@ def register_citizen(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> RegisterResponse:
-    """Create a citizen account while preventing duplicate emails and role escalation."""
+    """Create a citizen account while preventing duplicate emails, uninvited signups, and role escalation."""
     _apply_no_store_headers(response)
     client_ip = _get_client_ip(request, settings)
     rate_decision = auth_rate_limiter.check_and_record(
@@ -108,6 +128,20 @@ def register_citizen(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many registration attempts. Please try again later.",
             headers={"Retry-After": str(rate_decision.retry_after_seconds)},
+        )
+
+    if not settings.registration_available:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Citizen registration is currently unavailable.",
+        )
+
+    if settings.invite_code_required and not verify_pilot_invite_code(
+        payload.invite_code, settings.PILOT_INVITE_CODE
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid or missing pilot invitation code.",
         )
 
     normalized_email = normalize_email(str(payload.email))

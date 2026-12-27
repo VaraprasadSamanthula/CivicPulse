@@ -43,6 +43,8 @@ Verify exact variable names in `backend/app/core/config.py`:
 | `ENABLE_API_DOCS` | `false` | Disables `/docs`, `/redoc`, and `/openapi.json` in production/staging while keeping them enabled locally. |
 | `TRUSTED_PROXY_COUNT` | `1` | Strips Render's single trusted edge proxy hop from `X-Forwarded-For`. |
 | `TRUSTED_PROXY_CIDRS` | `[]` | Optional CIDR allowlist of trusted edge proxies when known. |
+| `REGISTRATION_MODE` | `invite` | `disabled` \| `invite` \| `open`. Production defaults to `invite` and fails closed if `PILOT_INVITE_CODE` is missing/short. |
+| `PILOT_INVITE_CODE` | Private `>= 12`-char secret | Configured via `sync: false` in Render Dashboard. Never commit to Git or place in `VITE_*` variables. |
 
 ---
 
@@ -66,5 +68,9 @@ Verify exact variable names in `backend/app/core/config.py`:
 - **Privacy & Minimal PII:** Collects only name, normalized email, password hash, complaint details, coordinates, and optional photos; community endpoints expose coarse ~110 m projections without reporter PII, and spatial analytics require `k >= 5` aggregation.
 - **Location & Camera Permissions:** Requested strictly upon explicit user interaction (`Use My Location` / file capture) with manual map and file-picker fallbacks.
 - **Evidence Visibility & Retention:** Citizen uploads are EXIF-stripped and private (`complaint-images`); worker resolution photos remain hidden until admin approval (`404` prior). Operational records avoid hard-delete cascades (`is_active=false` for account deactivation; manual SQL export recommended before major releases since Supabase Free Plan includes no automated backups).
-- **Restricted Enrollment Guidance:** Keep production public registration gated or restricted to invited test/pilot accounts until native Telugu review, HTTPS mobile QA, and operator incident contacts are finalized.
+- **Restricted Enrollment & Invite-Code Rotation (`REGISTRATION_MODE=invite`):**
+  - Generate a strong secret locally: `python -c "import secrets; print(secrets.token_urlsafe(18))"`.
+  - Set `REGISTRATION_MODE=invite` and `PILOT_INVITE_CODE` privately in Render (`Environment` settings -> `Save, rebuild, and deploy`).
+  - **Safe Rotation:** Updating `PILOT_INVITE_CODE` in Render only updates future citizen signups; it does **not** delete existing accounts, revoke existing citizen sessions, alter `civicpulse_app` DB passwords, or alter admin/worker credentials.
+  - Note that a single shared code is suited for a small controlled portfolio demonstration rather than enterprise invitation management. Set `REGISTRATION_MODE=disabled` when pausing new signups.
 - **Incident Response:** Revoke compromised sessions (`civicpulse.sessions.revoked_at`), rotate `AUTH_CSRF_SECRET` / `DATABASE_URL` / `SUPABASE_SECRET_KEY`, and check `civicpulse.complaint_audit_logs` for unauthorized privilege changes.

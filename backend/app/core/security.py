@@ -11,6 +11,7 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 
 PASSWORD_MIN_LENGTH = 15
 PASSWORD_MAX_LENGTH = 128
+PILOT_INVITE_MIN_LENGTH = 12
 
 # OWASP-aligned Argon2id parameters tuned for safe execution on 512 MB free-tier containers.
 _password_hasher = PasswordHasher(
@@ -134,3 +135,16 @@ def verify_session_csrf_token(token: str, session_id: uuid.UUID, secret: str) ->
         return False
     expected = create_session_csrf_token(session_id, secret)
     return hmac.compare_digest(token, expected)
+
+
+def verify_pilot_invite_code(provided_code: str | None, configured_code: str) -> bool:
+    """Verify a pilot invitation code in constant time via fixed-length SHA-256 digests."""
+    cleaned_expected = configured_code.strip()
+    if len(cleaned_expected) < PILOT_INVITE_MIN_LENGTH:
+        return False
+    cleaned_provided = (provided_code or "").strip()
+    if not cleaned_provided:
+        return False
+    provided_digest = hashlib.sha256(cleaned_provided.encode("utf-8")).digest()
+    expected_digest = hashlib.sha256(cleaned_expected.encode("utf-8")).digest()
+    return hmac.compare_digest(provided_digest, expected_digest)

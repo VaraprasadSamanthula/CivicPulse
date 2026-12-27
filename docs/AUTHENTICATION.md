@@ -36,7 +36,8 @@ JWT tokens and browser storage (`localStorage` / `sessionStorage`) are intention
 | Method | Path | Access | Description |
 |---|---|---|---|
 | `GET` | `/api/auth/csrf` | Public | Issues signed pre-auth double-submit CSRF cookie and JSON token (`Cache-Control: no-store`). |
-| `POST` | `/api/auth/register` | Public + Pre-Auth CSRF + Rate Limit | Registers a `citizen` account (`201`). Rejects role escalation fields (`422`) and duplicate emails (`409`). |
+| `GET` | `/api/auth/registration-config` | Public | Returns non-sensitive booleans (`registration_available`, `invite_code_required`) without exposing secrets (`Cache-Control: no-store`). |
+| `POST` | `/api/auth/register` | Public + Pre-Auth CSRF + Rate Limit | Registers a `citizen` account (`201`) when enabled; validates `PILOT_INVITE_CODE` in `invite` mode (`403` fail-closed), rejects role escalation (`422`) and duplicates (`409`). |
 | `POST` | `/api/auth/login` | Public + Pre-Auth CSRF + Rate Limit | Authenticates credentials, enforces active account status, creates DB session, sets HTTP-only cookie, returns safe user + session CSRF token (`200`). |
 | `POST` | `/api/auth/logout` | Origin/JSON + Session CSRF (when active) | Revokes active DB session and clears cookies (`200`). |
 | `GET` | `/api/auth/me` | Authenticated | Validates cookie session & active user; returns safe user + session CSRF token (`200` or `401`). |

@@ -17,20 +17,22 @@ Municipal and civic issue reporting is often fragmented across disconnected phon
 ## 3. Project Objectives
 
 - Provide a unified, accessible web platform for reporting and tracking civic infrastructure issues.
-- Capture accurate geographic coordinates and photographic evidence at the time of reporting *(planned)*.
-- Detect nearby or duplicate complaints geospatially before dispatching field teams *(planned)*.
-- Enable structured assignment across municipal departments and field workers *(planned)*.
-- Offer transparent status tracking, notifications, and administrative analytics *(planned)*.
+- Capture accurate geographic coordinates and photographic evidence at the time of reporting.
+- Detect nearby or duplicate complaints geospatially before dispatching field teams.
+- Enable structured assignment across municipal departments and field workers.
+- Offer transparent status tracking, notifications, and administrative analytics.
+
+> **Controlled Demonstration Notice:** CivicPulse is currently a student-developed demonstration and testing prototype, not an officially authorized municipal service.
 
 ---
 
-## 4. Intended User Roles
+## 4. User Roles
 
-| Role | Intended Responsibilities *(Planned in Future Phases)* |
-|------|------------------------------------------------------|
-| **Citizens** | Register/sign in, submit location-pinned civic complaints with photos, discover nearby issues, and track status updates. |
-| **Government Authorities** | Review incoming reports, consolidate duplicates, assign departments and field workers, and monitor resolution analytics. |
-| **Field Workers** | View assigned tasks, inspect site locations, and update on-ground resolution progress. |
+| Role | Implemented Responsibilities |
+|------|------------------------------|
+| **Citizens** | Register (using a pilot invite code when enabled) / sign in, submit location-pinned civic complaints with photos, discover nearby issues, endorse community reports, submit feedback, and track status updates. |
+| **Government Authorities** | Review incoming reports, consolidate duplicates, score priority, assign departments and field workers, verify resolutions, and monitor spatial & SLA analytics. |
+| **Field Workers** | View assigned tasks, inspect site locations, upload resolution evidence photos, and update on-ground resolution progress. |
 
 ---
 
@@ -83,10 +85,9 @@ Municipal and civic issue reporting is often fragmented across disconnected phon
 ### Implemented in Phase 6 (Spatial Intelligence, Analytics, Hardening & Deployment Readiness)
 - **PostGIS Spatial Hotspot Intelligence (`GET /api/admin/analytics/hotspots`):** Fixed-origin `ST_SnapToGrid` spatial clustering reusing `ix_complaints_location_gist`, `k >= 5` small-group privacy suppression, coarsened centroids, micro-bbox blocking (`>= 0.005°`), and interactive Leaflet `HotspotMap` (`/admin/analytics/hotspots`).
 - **Administrative Operations & SLA Analytics (`/admin/analytics`):** 8 admin-only `Cache-Control: no-store` endpoints (`overview`, `trends`, `departments`, `categories`, `sla`, `feedback`, `workers`, `hotspots`) featuring Recharts trend/distribution charts, historical `StatusHistory` backlog reconstruction, explicit rejection/duplicate exclusion, missing `due_at` exclusion from SLA compliance, and low-sample-size disclosures. See [docs/ANALYTICS.md](docs/ANALYTICS.md).
-- **Security Hardening & Zero-Cost Deployment Config:** Trusted-proxy IP extraction (`resolve_client_ip`, `TRUSTED_PROXY_COUNT`), security headers middleware (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, HSTS, scoped CSP), password/upload/analytics rate limiting, least-privilege `civicpulse_app` SQL script (`backend/app/scripts/provision_runtime_role.sql`), and same-origin `render.yaml` (`SERVE_SPA=true`) blueprint. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [docs/SECURITY.md](docs/SECURITY.md).
+- **Security Hardening & Zero-Cost Pilot Deployment (`https://civicpulse-pilot.onrender.com`):** Trusted-proxy IP extraction (`resolve_client_ip`, `TRUSTED_PROXY_COUNT`), security headers middleware (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, HSTS, scoped CSP), password/upload/analytics rate limiting, least-privilege `civicpulse_app` DB runtime role (`backend/app/scripts/provision_runtime_role.sql`), fail-closed `REGISTRATION_MODE` (`disabled` | `invite` | `open`) with constant-time `PILOT_INVITE_CODE` validation, and same-origin `render.yaml` (`SERVE_SPA=true`) deployment. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [docs/SECURITY.md](docs/SECURITY.md).
 
 ### Planned for Future Phases *(Not Yet Implemented)*
-- Live HTTPS pilot launch after executing manual Supabase role & Render blueprint setup steps (user approval required).
 - Optional lightweight ML-assisted category triage after sufficient real historical pilot volume (Phase 7).
 
 ---
@@ -97,10 +98,7 @@ Municipal and civic issue reporting is often fragmented across disconnected phon
 - **Frontend:** React 19, TypeScript, Vite, Material UI (MUI), Emotion, React Router, Axios, `i18next`, `react-i18next`, Leaflet, React Leaflet (`5.0.0`), Recharts (`3.11.3`), `vite-plugin-pwa`, Workbox Window
 - **Backend:** Python, FastAPI, Uvicorn, Pydantic, Pydantic Settings, `email-validator`, `argon2-cffi`, `pillow`, `python-multipart`
 - **Database & Storage:** PostgreSQL (Supabase Free Plan), PostGIS, SQLAlchemy 2.x, Psycopg 3, GeoAlchemy2, Alembic, Supabase Storage REST Client (`httpx`)
-- **Testing & Quality:** Pytest, HTTPX, Vitest, React Testing Library, ESLint, TypeScript
-
-### Planned for Future Phases *(Not Installed Yet)*
-- **Visualization & Deployment:** Recharts analytics, Render zero-cost production deployment
+- **Testing & Quality & Hosting:** Pytest, HTTPX, Vitest, React Testing Library, ESLint, TypeScript, Render Free Web Service (`runtime: docker`)
 
 ---
 
@@ -428,11 +426,11 @@ npm run build
 - **Phase 3 (Authentication, RBAC & Multilingual Foundation):** Completed (Argon2id, database sessions, CSRF, rate limiting, RBAC portals, CLI bootstrap, English/Telugu UI). See [docs/AUTHENTICATION.md](docs/AUTHENTICATION.md), [docs/SECURITY.md](docs/SECURITY.md), and [docs/PRODUCT_ROADMAP.md](docs/PRODUCT_ROADMAP.md).
 - **Phase 4 (Citizen Portal, Geolocation, Photo Evidence & Community Intelligence):** Completed and verified against live Supabase PostgreSQL/PostGIS (`20261227_0002`) and private Supabase Storage (`complaint-images`, `public=False`, `SUPABASE_SECRET_KEY` `apikey` header). See [docs/CITIZEN_PORTAL.md](docs/CITIZEN_PORTAL.md).
 - **Phase 5 (Administrator Portal, Field Worker Portal, Smart Priority, Resolution & Feedback):** Completed and verified against live Supabase (`20261227_0003`, `37` passing backend tests across unit + live integration runs, `18` passing frontend tests, clean `typecheck`/`lint`/`build`, and verified live E2E resolution storage cleanup). See [docs/ADMIN_WORKER_OPERATIONS.md](docs/ADMIN_WORKER_OPERATIONS.md).
-- **Phase 6 (Spatial Intelligence, Analytics, Security Hardening & Pilot Deployment Config):** Implemented locally and verified (`25` backend offline unit tests + `19` live PostgreSQL/PostGIS/Storage integration tests = `44` passing backend tests; `21` passing frontend tests across `5` files; clean `typecheck`/`lint`/`vite build` with `PWA v2.0.0`; isolated Chrome CDP walkthrough + `SERVE_SPA=true` Workbox cache-privacy check passed). Multi-stage `Dockerfile` + `render.yaml`, `ENABLE_API_DOCS=false` production default, and append-only `provision_runtime_role.sql` prepared; external Render HTTPS deployment & `civicpulse_app` Supabase role execution await user approval. See [docs/ANALYTICS.md](docs/ANALYTICS.md) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+- **Phase 6 (Spatial Intelligence, Analytics, Security Hardening & Pilot Deployment):** Implemented and verified (`27` backend offline unit tests + `20` live PostgreSQL/PostGIS/Storage integration tests = `47` passing backend tests; `22` passing frontend tests across `5` files; clean `typecheck`/`lint`/`vite build` with `PWA v2.0.0` & `578` bilingual keys; isolated Chrome CDP walkthrough + `SERVE_SPA=true` Workbox cache-privacy check passed). Multi-stage `Dockerfile` + `render.yaml`, `ENABLE_API_DOCS=false` production default, fail-closed `REGISTRATION_MODE` / `PILOT_INVITE_CODE` invite gate, least-privilege `civicpulse_app` DB runtime role, and live Render baseline HTTPS deployment at `https://civicpulse-pilot.onrender.com` verified. See [docs/ANALYTICS.md](docs/ANALYTICS.md), [docs/SECURITY.md](docs/SECURITY.md), and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ---
 
 ## 18. Future Development Phases
 
-- **Pre-Launch Manual Actions:** Run `backend/app/scripts/provision_runtime_role.sql`, provision Render Free Web Service from `render.yaml`, complete Chrome + physical mobile HTTPS PWA verification, and perform native-speaker Telugu review.
+- **Remaining Pilot Pre-Release Checks:** Set `PILOT_INVITE_CODE` in Render and redeploy `civicpulse-pilot`, optionally execute temporary test record cleanup SQL, complete physical mobile HTTPS PWA verification, and perform native-speaker Telugu review.
 - **Phase 7+ (Optional):** Lightweight ML-assisted category suggestions once real pilot history justifies it.

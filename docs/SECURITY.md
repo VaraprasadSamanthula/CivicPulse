@@ -43,7 +43,15 @@ CivicPulse enforces layered CSRF protection on state-changing `/api/*` requests 
 
 ---
 
-## 5. Pre-Production Security Checklist
+## 5. Pilot Registration Controls (`REGISTRATION_MODE`, `PILOT_INVITE_CODE`)
+
+- **Supported Modes:** `disabled` | `invite` (default) | `open`.
+- **Fail-Closed Default:** Production never defaults to `open`. If `REGISTRATION_MODE=invite` lacks a configured `PILOT_INVITE_CODE` (minimum `12` characters), `effective_registration_mode` resolves to `disabled` so `/api/auth/registration-config` returns `{"registration_available": false, "invite_code_required": false}` and `POST /api/auth/register` rejects new signups with `HTTP 403` while keeping `/api/auth/login` operational for existing accounts.
+- **Constant-Time Verification & Rate Limits:** Provided codes are compared against SHA-256 digests using `hmac.compare_digest` **after** IP throttling (`AUTH_REGISTER_RATE_LIMIT_MAX_ATTEMPTS`) and **before** email existence queries, returning a generic `403` error without echoing secrets or leaking email state.
+- **Scope:** Public registration creates `citizen`-role accounts only (`extra="forbid"` rejects `role` fields). Admin/worker provisioning remains isolated behind interactive CLI bootstrap (`create_user.py`) and admin-only endpoints.
+- **Limitation:** A single shared reusable `PILOT_INVITE_CODE` is intentionally lightweight for a small controlled friend/portfolio demo, not a per-user one-time invitation system.
+
+## 6. Pre-Production Security Checklist
 
 - [ ] Set `ENVIRONMENT=production` and a 32+ char random `AUTH_CSRF_SECRET` in deployment environment variables.
 - [ ] Verify HTTPS is active so `COOKIE_SECURE` automatically enforces `Secure` cookies.

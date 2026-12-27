@@ -17,6 +17,7 @@ This document captures stable architectural decisions, conventions, and runtime 
 - Credentialed CORS (`allow_credentials=True`) uses explicit `ALLOWED_ORIGINS` (never `"*"`).
 - CSRF enforces Origin/Referer/`Sec-Fetch-Site` + `application/json` + pre-auth double-submit cookie (`/api/auth/csrf`) + session-bound HMAC `X-CSRF-Token` kept only in frontend memory.
 - Service worker enforces `NetworkOnly` for all `/api/*` methods and excludes `/api/` from navigation fallback.
+- **Registration Gate (Phase 6C):** Controlled citizen registration via `REGISTRATION_MODE` (`disabled` | `invite` | `open`, defaulting to fail-closed `invite`) and constant-time SHA-256 `hmac.compare_digest` validation of backend-only `PILOT_INVITE_CODE` (`>= 12` chars); `GET /api/auth/registration-config` returns only secret-free availability flags (`no-store`).
 - Never expose `backend/.env`, `DATABASE_URL`, `SUPABASE_SECRET_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, passwords, or session tokens.
 - Supabase Storage (`complaint-images` private bucket) sends modern `SUPABASE_SECRET_KEY` (`sb_secret_...`) strictly via the `apikey` header (never as an `Authorization: Bearer` JWT), retaining backward compatibility for legacy `SUPABASE_SERVICE_ROLE_KEY` JWT keys.
 - Camera/geolocation features request browser permissions only upon explicit user action (never on initial page load), and support manual map/location fallback.

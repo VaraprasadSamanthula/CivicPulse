@@ -1,12 +1,15 @@
 """Offline unit tests for Argon2id hashing, opaque sessions, CSRF tokens, rate limiting, and schemas."""
 
+from pathlib import Path
+from unittest.mock import MagicMock
 import uuid
 
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 import pytest
 
-from app.core.config import Settings
-from app.core.rate_limit import InMemoryRateLimiter
+from app.core.config import Settings, get_settings
+from app.core.rate_limit import InMemoryRateLimiter, auth_rate_limiter
 from app.core.security import (
     PasswordPolicyError,
     create_pre_auth_csrf_token,
@@ -17,9 +20,12 @@ from app.core.security import (
     normalize_email,
     verify_dummy_password,
     verify_password,
+    verify_pilot_invite_code,
     verify_pre_auth_csrf_token,
     verify_session_csrf_token,
 )
+from app.db.session import get_db
+from app.main import create_application
 from app.schemas.auth import RegisterRequest
 
 
@@ -122,3 +128,169 @@ def test_production_settings_require_explicit_csrf_secret() -> None:
         AUTH_CSRF_SECRET="prod-csrf-secret-value-over-thirty-two-chars",
     )
     assert prod.effective_cookie_secure is True
+
+
+def test_registration_modes_fail_closed_and_invite_secret_checks() -> None:
+    """Production fails closed when invite code is missing/short, and constants redact secrets."""
+    prod_default = Settings(
+        _env_file=None,
+        ENVIRONMENT="production",
+        AUTH_CSRF_SECRET="P" * 40,
+    )
+    assert prod_default.effective_registration_mode == "disabled"
+    assert prod_default.registration_available is False
+    assert prod_default.invite_code_required is False
+
+    prod_short_code = Settings(
+        _env_file=None,
+        ENVIRONMENT="production",
+        AUTH_CSRF_SECRET="P" * 40,
+        REGISTRATION_MODE="invite",
+        PILOT_INVITE_CODE="too-short",
+    )
+    assert prod_short_code.effective_registration_mode == "disabled"
+    assert prod_short_code.registration_available is False
+
+    prod_disabled = Settings(
+        _env_file=None,
+        ENVIRONMENT="production",
+        AUTH_CSRF_SECRET="P" * 40,
+        REGISTRATION_MODE="disabled",
+        PILOT_INVITE_CODE="Test-Only-Invite-Code-Not-Prod-99",
+    )
+    assert prod_disabled.registration_available is False
+    assert prod_disabled.invite_code_required is False
+
+    prod_invite = Settings(
+        _env_file=None,
+        ENVIRONMENT="production",
+        AUTH_CSRF_SECRET="P" * 40,
+        REGISTRATION_MODE="invite",
+        PILOT_INVITE_CODE="Test-Only-Invite-Code-Not-Prod-99",
+    )
+    assert prod_invite.effective_registration_mode == "invite"
+    assert prod_invite.registration_available is True
+    assert prod_invite.invite_code_required is True
+    assert "Test-Only-Invite-Code-Not-Prod-99" not in repr(prod_invite)
+
+    assert verify_pilot_invite_code("Test-Only-Invite-Code-Not-Prod-99", prod_invite.PILOT_INVITE_CODE) is True
+    assert verify_pilot_invite_code("  Test-Only-Invite-Code-Not-Prod-99  ", prod_invite.PILOT_INVITE_CODE) is True
+    assert verify_pilot_invite_code("wrong-invite-code-attempt", prod_invite.PILOT_INVITE_CODE) is False
+    assert verify_pilot_invite_code(None, prod_invite.PILOT_INVITE_CODE) is False
+
+    # Rejects arbitrary worker/admin role assignment even with invite code provided.
+    for role in ("admin", "field_worker"):
+        with pytest.raises(ValidationError):
+            RegisterRequest(
+                full_name="Mallory",
+                email="mallory@example.com",
+                password="valid-passphrase-15-chars",
+                invite_code="Test-Only-Invite-Code-Not-Prod-99",
+                role=role,  # type: ignore[call-arg]
+            )
+
+
+def test_invite_registration_unit_endpoint_security_and_frontend_asset_scan() -> None:
+    """Offline registration endpoint enforces disabled/invite/CSRF/rate-limit and leaks no secrets."""
+    auth_rate_limiter.reset()
+    test_secret = "Unit-Test-Only-Invite-Code-2026-XYZ"
+    prod_invite_settings = Settings(
+        _env_file=None,
+        ENVIRONMENT="production",
+        AUTH_CSRF_SECRET="C" * 40,
+        REGISTRATION_MODE="invite",
+        PILOT_INVITE_CODE=test_secret,
+    )
+    dummy_db = MagicMock()
+    app = create_application(prod_invite_settings)
+    app.dependency_overrides[get_settings] = lambda: prod_invite_settings
+    app.dependency_overrides[get_db] = lambda: dummy_db
+    client = TestClient(app, base_url="https://testserver")
+
+    try:
+        cfg = client.get("/api/auth/registration-config")
+        assert cfg.status_code == 200
+        assert cfg.headers.get("cache-control") == "no-store"
+        assert cfg.json() == {"registration_available": True, "invite_code_required": True}
+        assert test_secret not in cfg.text
+
+        csrf = client.get("/api/auth/csrf").json()["csrf_token"]
+
+        # Missing CSRF still fails closed
+        no_csrf = client.post(
+            "/api/auth/register",
+            json={
+                "full_name": "Test Citizen",
+                "email": "citizen@example.com",
+                "password": "CivicPulse-Passphrase-2026!",
+                "invite_code": test_secret,
+            },
+        )
+        assert no_csrf.status_code == 403
+
+        # Missing and invalid invite codes return identical generic 403 without querying/writing DB
+        missing_code = client.post(
+            "/api/auth/register",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "full_name": "Test Citizen",
+                "email": "citizen@example.com",
+                "password": "CivicPulse-Passphrase-2026!",
+            },
+        )
+        wrong_code = client.post(
+            "/api/auth/register",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "full_name": "Test Citizen",
+                "email": "citizen@example.com",
+                "password": "CivicPulse-Passphrase-2026!",
+                "invite_code": "wrong-pilot-code",
+            },
+        )
+        assert missing_code.status_code == 403
+        assert wrong_code.status_code == 403
+        assert missing_code.json()["detail"] == "Invalid or missing pilot invitation code."
+        assert missing_code.json()["detail"] == wrong_code.json()["detail"]
+        assert test_secret not in missing_code.text
+        assert test_secret not in wrong_code.text
+        dummy_db.add.assert_not_called()
+
+        # Repeated wrong invite attempts hit 429 rate limit
+        for _ in range(prod_invite_settings.AUTH_REGISTER_RATE_LIMIT_MAX_ATTEMPTS - 2):
+            r = client.post(
+                "/api/auth/register",
+                headers={"X-CSRF-Token": csrf},
+                json={
+                    "full_name": "Brute Force",
+                    "email": "brute@example.com",
+                    "password": "CivicPulse-Passphrase-2026!",
+                    "invite_code": "wrong-pilot-code",
+                },
+            )
+            assert r.status_code == 403
+
+        limited = client.post(
+            "/api/auth/register",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "full_name": "Brute Force",
+                "email": "brute@example.com",
+                "password": "CivicPulse-Passphrase-2026!",
+                "invite_code": test_secret,
+            },
+        )
+        assert limited.status_code == 429
+        assert "retry-after" in limited.headers
+        dummy_db.add.assert_not_called()
+    finally:
+        auth_rate_limiter.reset()
+        app.dependency_overrides.clear()
+
+    # Frontend production bundle (when built) must never embed PILOT_INVITE_CODE or env secret names
+    real_dist = (Path(__file__).resolve().parents[2] / "frontend" / "dist").resolve()
+    if (real_dist / "assets").is_dir():
+        for js_file in (real_dist / "assets").glob("*.js"):
+            text = js_file.read_text(encoding="utf-8", errors="ignore")
+            assert test_secret not in text
+            assert "PILOT_INVITE_CODE" not in text

@@ -9,6 +9,7 @@ import * as complaintsApi from '../api/complaints';
 import * as healthApi from '../api/health';
 import * as phase5Api from '../api/phase5';
 import { AuthProvider } from '../context/AuthContext';
+import i18n from '../i18n';
 import { AppRoutes } from '../routes/AppRoutes';
 import { civicPulseTheme } from '../theme/theme';
 import type { AuthUser } from '../types/auth';
@@ -45,8 +46,10 @@ function renderApp(initialRoute = '/') {
 }
 
 describe('CivicPulse Authentication, RBAC & Multilingual UI', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.restoreAllMocks();
+    window.localStorage.removeItem('civicpulse_language');
+    await i18n.changeLanguage('en');
     vi.spyOn(healthApi, 'fetchHealthStatus').mockResolvedValue({
       name: 'CivicPulse',
       status: 'healthy',
@@ -126,6 +129,10 @@ describe('CivicPulse Authentication, RBAC & Multilingual UI', () => {
     vi.spyOn(authApi, 'fetchCurrentUser').mockRejectedValue(
       new Error('Unauthenticated'),
     );
+    vi.spyOn(authApi, 'fetchRegistrationConfig').mockResolvedValue({
+      registration_available: true,
+      invite_code_required: false,
+    });
     const registerSpy = vi.spyOn(authApi, 'registerCitizen').mockResolvedValue({
       user: CITIZEN_USER,
       message: 'Account created successfully.',
@@ -138,7 +145,8 @@ describe('CivicPulse Authentication, RBAC & Multilingual UI', () => {
       await screen.findByRole('heading', { name: 'Create Citizen Account' }),
     ).toBeInTheDocument();
 
-    await user.type(screen.getByLabelText(/Full Name/i), 'Asha Citizen');
+    const fullNameInput = await screen.findByLabelText(/Full Name/i);
+    await user.type(fullNameInput, 'Asha Citizen');
     await user.type(screen.getByLabelText(/Email Address/i), 'asha@example.com');
     await user.type(screen.getByLabelText(/^Password/i), 'short');
     await user.type(screen.getByLabelText(/Confirm Password/i), 'short');
@@ -164,6 +172,92 @@ describe('CivicPulse Authentication, RBAC & Multilingual UI', () => {
     expect(
       await screen.findByText(/Account created successfully\. Please sign in/i),
     ).toBeInTheDocument();
+  });
+
+  it('enforces invite-code registration UI, demo notice, Telugu labels, and closed-registration state', { timeout: 15000 }, async () => {
+    vi.spyOn(authApi, 'fetchCurrentUser').mockRejectedValue(
+      new Error('Unauthenticated'),
+    );
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+
+    const cfgSpy = vi.spyOn(authApi, 'fetchRegistrationConfig').mockResolvedValue({
+      registration_available: true,
+      invite_code_required: true,
+    });
+    const registerSpy = vi
+      .spyOn(authApi, 'registerCitizen')
+      .mockRejectedValueOnce(new Error('Invalid or missing pilot invitation code.'))
+      .mockResolvedValueOnce({
+        user: CITIZEN_USER,
+        message: 'Account created successfully.',
+      });
+
+    const user = userEvent.setup();
+    const { unmount } = renderApp('/register');
+
+    expect(
+      await screen.findByText(/Controlled Demonstration Notice/i),
+    ).toBeInTheDocument();
+    const inviteInput = await screen.findByLabelText(/Pilot Invite Code/i);
+
+    await user.type(screen.getByLabelText(/Full Name/i), 'Asha Citizen');
+    await user.type(screen.getByLabelText(/Email Address/i), 'asha@example.com');
+    await user.type(screen.getByLabelText(/^Password/i), 'CivicPulse-Secure-Passphrase-2026!');
+    await user.type(screen.getByLabelText(/Confirm Password/i), 'CivicPulse-Secure-Passphrase-2026!');
+
+    // Missing invite code triggers client-side required check
+    await user.click(screen.getByRole('button', { name: 'Create Account' }));
+    expect(
+      await screen.findByText(/Pilot invite code is required/i),
+    ).toBeInTheDocument();
+    expect(registerSpy).not.toHaveBeenCalled();
+
+    // Incorrect invite code surfaces backend error feedback
+    await user.type(inviteInput, 'wrong-invite-code');
+    await user.click(screen.getByRole('button', { name: 'Create Account' }));
+    expect(
+      await screen.findByText(/Invalid or missing pilot invitation code/i),
+    ).toBeInTheDocument();
+
+    // Valid invite code submits cleanly and is never persisted to browser storage
+    await user.clear(inviteInput);
+    await user.type(inviteInput, 'Test-Only-Pilot-Code-2026');
+    await user.click(screen.getByRole('button', { name: 'Create Account' }));
+    await waitFor(() => {
+      expect(registerSpy).toHaveBeenLastCalledWith({
+        full_name: 'Asha Citizen',
+        email: 'asha@example.com',
+        password: 'CivicPulse-Secure-Passphrase-2026!',
+        invite_code: 'Test-Only-Pilot-Code-2026',
+      });
+    });
+    expect(window.localStorage.getItem('invite_code')).toBeNull();
+    expect(window.sessionStorage.getItem('invite_code')).toBeNull();
+
+    // Registration disabled hides registration form and translates to Telugu cleanly
+    unmount();
+    cfgSpy.mockResolvedValue({
+      registration_available: false,
+      invite_code_required: false,
+    });
+    renderApp('/register');
+    expect(
+      await screen.findByText(/Registration Temporarily Closed/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Pilot Invite Code/i)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('combobox', { name: 'Language' }));
+    await user.click(await screen.findByRole('option', { name: /తెలుగు/i }));
+    expect(
+      await screen.findByText(/నమోదు ప్రస్తుతం మూసివేయబడింది/),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(/నియంత్రిత ప్రదర్శన గమనిక/),
+    ).toBeInTheDocument();
+
+    // Reset language cleanly for subsequent tests
+    window.localStorage.removeItem('civicpulse_language');
   });
 
   it('restores authenticated session, blocks unauthorized role portal, and logs out cleanly', async () => {

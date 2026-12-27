@@ -8,6 +8,8 @@ from urllib.parse import urlsplit, urlunsplit
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.core.security import PILOT_INVITE_MIN_LENGTH
+
 
 def normalize_postgres_url(url: str) -> str:
     """Normalize PostgreSQL URLs to use the Psycopg 3 SQLAlchemy dialect."""
@@ -83,6 +85,8 @@ class Settings(BaseSettings):
     AUTH_LOGIN_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=300, ge=10, le=3600)
     AUTH_REGISTER_RATE_LIMIT_MAX_ATTEMPTS: int = Field(default=5, ge=1, le=100)
     AUTH_REGISTER_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=600, ge=10, le=3600)
+    REGISTRATION_MODE: Literal["disabled", "invite", "open"] = "invite"
+    PILOT_INVITE_CODE: str = Field(default="", repr=False)
 
     # Phase 4: Private Supabase Storage, image limits, and geospatial thresholds
     SUPABASE_URL: str = ""
@@ -154,6 +158,17 @@ class Settings(BaseSettings):
             return [str(origin).strip() for origin in value if str(origin).strip()]
         return []
 
+    @field_validator("REGISTRATION_MODE", mode="before")
+    @classmethod
+    def normalize_registration_mode(cls, value: Any) -> Any:
+        """Normalize registration mode case and whitespace; fail closed on blank values."""
+        if value is None:
+            return "invite"
+        if isinstance(value, str):
+            cleaned = value.strip().lower()
+            return cleaned or "disabled"
+        return value
+
     @field_validator("DATABASE_URL", "DATABASE_MIGRATION_URL", mode="before")
     @classmethod
     def validate_database_url(cls, value: Any) -> str | None:
@@ -207,6 +222,27 @@ class Settings(BaseSettings):
         if self.ENABLE_API_DOCS is not None:
             return self.ENABLE_API_DOCS
         return self.ENVIRONMENT not in ("production", "staging")
+
+    @property
+    def effective_registration_mode(self) -> Literal["disabled", "invite", "open"]:
+        """Resolve runtime registration mode while failing closed when invite secrets are missing."""
+        if self.REGISTRATION_MODE == "disabled":
+            return "disabled"
+        if self.REGISTRATION_MODE == "invite":
+            if len(self.PILOT_INVITE_CODE.strip()) < PILOT_INVITE_MIN_LENGTH:
+                return "disabled"
+            return "invite"
+        return "open"
+
+    @property
+    def registration_available(self) -> bool:
+        """Return True only when citizen registration is currently permitted."""
+        return self.effective_registration_mode != "disabled"
+
+    @property
+    def invite_code_required(self) -> bool:
+        """Return True when citizen registration enforces a pilot invite code."""
+        return self.effective_registration_mode == "invite"
 
     def get_migration_database_url(self) -> str | None:
         """Return the migration connection URL, falling back to DATABASE_URL."""

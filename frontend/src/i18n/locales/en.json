@@ -18,14 +18,16 @@
     "signOut": "Sign Out",
     "openMenu": "Open navigation menu",
     "closeMenu": "Close navigation menu",
-    "phaseBadge": "Phase 5: Full Resolution Lifecycle",
+    "phaseBadge": "Phase 6: Pilot Release & Analytics",
     "drawerNote": "Authenticated portals adapt automatically based on your verified role."
   },
   "home": {
     "badge": "Smart Civic Intelligence and Issue Resolution Platform",
     "heroDescription": "A location-aware civic issue reporting and municipal coordination platform connecting citizens, government authorities, and field workers in one transparent workflow.",
-    "foundationNoteLabel": "Current Foundation:",
-    "foundationNote": "Responsive installable PWA with English/Telugu support, PostgreSQL + PostGIS database integration, and secure cookie-based role authentication. Complaint reporting and interactive maps will be introduced in Phase 4.",
+    "foundationNoteLabel": "Live Platform Capabilities:",
+    "foundationNote": "Installable English/Telugu PWA powered by PostgreSQL + PostGIS, Argon2id HTTP-only cookie authentication, GPS and interactive OpenStreetMap reporting, private Supabase photo evidence, smart priority scoring, duplicate detection, field resolution verification, feedback, notifications, and spatial analytics.",
+    "demoNoticeLabel": "Demonstration Pilot:",
+    "demoNotice": "CivicPulse is a demonstration and testing platform, not an official municipal service. Please use sample complaints and avoid submitting sensitive personal information.",
     "ctaSignIn": "Sign In to Portal",
     "ctaRegister": "Create Citizen Account",
     "ctaGoToPortal": "Open My Portal",
@@ -40,9 +42,9 @@
       "workerTitle": "Field Workers",
       "workerDescription": "Receive assigned municipal tasks, inspect on-site locations, and update field resolution statuses."
     },
-    "plannedOverline": "Planned Capabilities",
-    "plannedHeading": "Upcoming Platform Objectives",
-    "plannedSubheading": "The following capabilities are planned for subsequent development phases and are not yet active in this release.",
+    "plannedOverline": "Core Capabilities",
+    "plannedHeading": "Live Platform Workflows",
+    "plannedSubheading": "CivicPulse delivers end-to-end issue reporting, geospatial duplicate intelligence, field resolution accountability, and administrative analytics.",
     "capabilities": {
       "reportingTitle": "Location-Aware Issue Reporting",
       "reportingDetail": "Structured complaint submission with photo attachments and interactive map pin selection.",
@@ -89,7 +91,16 @@
     "signInLink": "Sign in here",
     "registerSuccess": "Account created successfully. Please sign in with your credentials.",
     "sessionExpired": "Your session has expired or was signed out. Please sign in again.",
-    "offlineAuthBlocked": "An active internet connection is required to sign in or register."
+    "offlineAuthBlocked": "An active internet connection is required to sign in or register.",
+    "inviteCodeLabel": "Pilot Invite Code",
+    "inviteCodeHelp": "Enter the pilot invitation code shared with you. Do not share this code publicly.",
+    "showInviteCode": "Show invite code",
+    "hideInviteCode": "Hide invite code",
+    "registrationUnavailableTitle": "Registration Temporarily Closed",
+    "registrationUnavailableBody": "Citizen self-registration is currently unavailable in this controlled demonstration environment. Existing users can still sign in below.",
+    "registrationConfigError": "Unable to verify registration availability right now. Please check your connection and try again.",
+    "demoNoticeTitle": "Controlled Demonstration Notice",
+    "demoNoticeBody": "CivicPulse is a demonstration and testing platform, not an official municipal service. Please use sample complaints, dummy names/contact details, non-sensitive sample images, and sample locations, and avoid submitting sensitive personal information."
   },
   "validation": {
     "fullNameMin": "Full name must be at least 2 characters.",
@@ -97,20 +108,21 @@
     "passwordRequired": "Password is required.",
     "passwordMin": "Password must be at least 15 characters long.",
     "passwordMax": "Password must not exceed 128 characters.",
-    "passwordMismatch": "Passwords do not match."
+    "passwordMismatch": "Passwords do not match.",
+    "inviteCodeRequired": "Pilot invite code is required."
   },
   "portals": {
     "citizen": {
       "title": "Citizen Portal",
-      "subtitle": "Verified citizen workspace for upcoming issue reporting and status tracking."
+      "subtitle": "Verified citizen workspace for reporting issues, tracking status, and supporting nearby complaints."
     },
     "admin": {
       "title": "Administrator Portal",
-      "subtitle": "Verified authority workspace for upcoming triage, department assignment, and analytics."
+      "subtitle": "Verified authority workspace for complaint triage, worker dispatch, resolution verification, and analytics."
     },
     "field_worker": {
       "title": "Field Worker Portal",
-      "subtitle": "Verified field operations workspace for upcoming site inspections and task updates."
+      "subtitle": "Verified field operations workspace for site inspections, resolution evidence uploads, and task completion."
     },
     "accountSection": "Authenticated Account",
     "name": "Full Name",
@@ -121,7 +133,7 @@
     "inactive": "Inactive",
     "backendVerified": "Role authorization verified live against the FastAPI backend.",
     "verifyingPortal": "Verifying backend role authorization...",
-    "phaseNotice": "Complaint submission, interactive maps, and task workflows will be added in Phase 4+."
+    "phaseNotice": "All Phase 1–6 citizen, field worker, and administrator capabilities are active in this pilot release."
   },
   "unauthorized": {
     "overline": "Error 403",
