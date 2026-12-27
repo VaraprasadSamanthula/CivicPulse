@@ -1,0 +1,53 @@
+# CivicPulse — Zero-Cost Single-Origin Render Blueprint (Docker Multi-Stage: Vite PWA + FastAPI)
+# Uses runtime: docker (supported on Render Free Plan $0/month) because Render's native Python
+# environment does not bundle Node.js/npm for the React+Vite build step.
+#
+# Review free-tier limits in docs/DEPLOYMENT.md before deploying.
+# Do NOT put secrets in this file; configure `sync: false` variables in the Render Dashboard.
+
+services:
+  - type: web
+    name: civicpulse-pilot
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    region: singapore
+    autoDeploy: false
+    healthCheckPath: /api/health
+    envVars:
+      - key: APP_NAME
+        value: CivicPulse
+      - key: ENVIRONMENT
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: ENABLE_API_DOCS
+        value: "false"
+      - key: API_PREFIX
+        value: /api
+      - key: SERVE_SPA
+        value: "true"
+      - key: FRONTEND_DIST_DIR
+        value: /app/frontend/dist
+      - key: COOKIE_SAMESITE
+        value: lax
+      - key: TRUSTED_PROXY_COUNT
+        value: "1"
+      - key: DATABASE_SSL_MODE
+        value: require
+      - key: DATABASE_POOL_SIZE
+        value: "5"
+      - key: DATABASE_MAX_OVERFLOW
+        value: "5"
+      - key: SUPABASE_STORAGE_BUCKET
+        value: complaint-images
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: AUTH_CSRF_SECRET
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false

@@ -1,0 +1,456 @@
+"""Live PostgreSQL integration tests for authentication, sessions, CSRF, RBAC, and CLI bootstrap."""
+
+from collections.abc import Generator
+from datetime import datetime, timedelta, timezone
+import uuid
+
+from fastapi.testclient import TestClient
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.rate_limit import auth_rate_limiter
+from app.core.security import hash_password, hash_session_token
+from app.db.seed import seed_reference_data
+from app.db.session import create_db_engine, get_db
+from app.db.session_cleanup import cleanup_expired_or_revoked_sessions
+from app.main import app
+from app.models.enums import UserRole
+from app.models.session import Session as SessionModel
+from app.models.user import User
+from app.scripts.create_user import ProvisioningError, provision_privileged_user
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def auth_client() -> Generator[tuple[TestClient, Session], None, None]:
+    """Provide a FastAPI TestClient backed by a rolled-back PostgreSQL transaction."""
+    settings = get_settings()
+    if not settings.DATABASE_URL:
+        pytest.skip("DATABASE_URL is not configured; live auth integration tests skipped.")
+
+    auth_rate_limiter.reset()
+    engine = create_db_engine(settings)
+    connection = engine.connect()
+    outer_tx = connection.begin()
+    db_session = Session(bind=connection, join_transaction_mode="create_savepoint")
+
+    # Prevent route handlers calling db.commit() from committing the outer test transaction;
+    # flush within the active savepoint instead so outer_tx.rollback() cleans up all rows.
+    db_session.commit = db_session.flush  # type: ignore[method-assign]
+
+    def _override_get_db() -> Generator[Session, None, None]:
+        yield db_session
+
+    app.dependency_overrides[get_db] = _override_get_db
+    client = TestClient(app)
+    try:
+        yield client, db_session
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        auth_rate_limiter.reset()
+        db_session.close()
+        if outer_tx.is_active:
+            outer_tx.rollback()
+        connection.close()
+        engine.dispose()
+
+
+def _get_pre_auth_csrf(client: TestClient) -> str:
+    res = client.get("/api/auth/csrf")
+    assert res.status_code == 200
+    assert res.headers.get("cache-control") == "no-store"
+    return res.json()["csrf_token"]
+
+
+def test_citizen_registration_and_security_validations(
+    auth_client: tuple[TestClient, Session],
+) -> None:
+    """Public registration creates citizen-only accounts and rejects escalation/duplicates."""
+    client, db = auth_client
+    csrf = _get_pre_auth_csrf(client)
+    email = f"Citizen.{uuid.uuid4().hex[:8]}@Example.com"
+    password = "CivicPulse-Citizen-Passphrase-2026!"
+
+    # Missing CSRF rejected
+    no_csrf_res = client.post(
+        "/api/auth/register",
+        json={"full_name": "Test User", "email": email, "password": password},
+    )
+    assert no_csrf_res.status_code == 403
+
+    # Role escalation field rejected
+    esc_res = client.post(
+        "/api/auth/register",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "full_name": "Escalation Attempt",
+            "email": email,
+            "password": password,
+            "role": "admin",
+        },
+    )
+    assert esc_res.status_code == 422
+
+    # Short password rejected
+    short_res = client.post(
+        "/api/auth/register",
+        headers={"X-CSRF-Token": csrf},
+        json={"full_name": "Short Pass", "email": email, "password": "too-short"},
+    )
+    assert short_res.status_code == 422
+
+    # Valid citizen registration succeeds
+    ok_res = client.post(
+        "/api/auth/register",
+        headers={"X-CSRF-Token": csrf},
+        json={"full_name": "  Asha   Rao ", "email": email, "password": password},
+    )
+    assert ok_res.status_code == 201
+    assert ok_res.headers.get("cache-control") == "no-store"
+    body = ok_res.json()
+    assert body["user"]["full_name"] == "Asha Rao"
+    assert body["user"]["email"] == email.lower()
+    assert body["user"]["role"] == "citizen"
+    assert "password_hash" not in body["user"]
+
+    stored_user = db.execute(select(User).where(User.email == email.lower())).scalar_one()
+    assert stored_user.password_hash.startswith("$argon2id$")
+
+    # Duplicate email conflict
+    dup_res = client.post(
+        "/api/auth/register",
+        headers={"X-CSRF-Token": csrf},
+        json={"full_name": "Duplicate", "email": email.upper(), "password": password},
+    )
+    assert dup_res.status_code == 409
+
+
+def test_login_session_lifecycle_cookies_expiration_and_logout(
+    auth_client: tuple[TestClient, Session],
+) -> None:
+    """Login creates hashed DB sessions & HTTP-only cookies; logout/expiry invalidate access."""
+    client, db = auth_client
+    settings = get_settings()
+    csrf = _get_pre_auth_csrf(client)
+    email = f"session.{uuid.uuid4().hex[:8]}@example.com"
+    password = "CivicPulse-Long-Passphrase-Session!"
+
+    reg_res = client.post(
+        "/api/auth/register",
+        headers={"X-CSRF-Token": csrf},
+        json={"full_name": "Session Tester", "email": email, "password": password},
+    )
+    assert reg_res.status_code == 201
+
+    # Generic 401 for wrong password and unknown email
+    bad_pw = client.post(
+        "/api/auth/login",
+        headers={"X-CSRF-Token": csrf},
+        json={"email": email, "password": "wrong-password-attempt-123"},
+    )
+    unknown_pw = client.post(
+        "/api/auth/login",
+        headers={"X-CSRF-Token": csrf},
+        json={"email": "nobody@example.com", "password": "wrong-password-attempt-123"},
+    )
+    assert bad_pw.status_code == 401
+    assert unknown_pw.status_code == 401
+    assert bad_pw.json()["detail"] == unknown_pw.json()["detail"]
+
+    # Valid login sets HTTP-only cookie and returns session CSRF token
+    login_res = client.post(
+        "/api/auth/login",
+        headers={"X-CSRF-Token": csrf},
+        json={"email": email, "password": password},
+    )
+    assert login_res.status_code == 200
+    assert login_res.headers.get("cache-control") == "no-store"
+    set_cookie_headers = login_res.headers.get_list("set-cookie")
+    session_cookie_header = next(
+        h for h in set_cookie_headers if h.startswith(f"{settings.SESSION_COOKIE_NAME}=")
+    )
+    assert "HttpOnly" in session_cookie_header
+    assert "SameSite=lax" in session_cookie_header
+    assert "Path=/" in session_cookie_header
+
+    raw_cookie_token = client.cookies.get(settings.SESSION_COOKIE_NAME)
+    assert raw_cookie_token
+    session_csrf = login_res.json()["csrf_token"]
+    assert raw_cookie_token not in login_res.text
+
+    stored_session = db.execute(
+        select(SessionModel).where(
+            SessionModel.token_hash == hash_session_token(raw_cookie_token)
+        )
+    ).scalar_one()
+    assert stored_session.revoked_at is None
+
+    # /api/auth/me restores user & CSRF
+    me_res = client.get("/api/auth/me")
+    assert me_res.status_code == 200
+    assert me_res.headers.get("cache-control") == "no-store"
+    assert me_res.json()["user"]["email"] == email
+
+    # Session fixation protection: re-login revokes prior session and issues new token
+    csrf2 = _get_pre_auth_csrf(client)
+    relogin_res = client.post(
+        "/api/auth/login",
+        headers={"X-CSRF-Token": csrf2},
+        json={"email": email, "password": password},
+    )
+    assert relogin_res.status_code == 200
+    db.refresh(stored_session)
+    assert stored_session.revoked_at is not None
+    new_session_csrf = relogin_res.json()["csrf_token"]
+
+    # Logout requires valid session CSRF token
+    bad_logout = client.post("/api/auth/logout", json={})
+    assert bad_logout.status_code == 403
+
+    ok_logout = client.post(
+        "/api/auth/logout",
+        headers={"X-CSRF-Token": new_session_csrf},
+        json={},
+    )
+    assert ok_logout.status_code == 200
+    assert client.get("/api/auth/me").status_code == 401
+
+    # Expired session is rejected
+    csrf3 = _get_pre_auth_csrf(client)
+    login3 = client.post(
+        "/api/auth/login",
+        headers={"X-CSRF-Token": csrf3},
+        json={"email": email, "password": password},
+    )
+    assert login3.status_code == 200
+    active_raw = client.cookies.get(settings.SESSION_COOKIE_NAME)
+    assert active_raw
+    active_row = db.execute(
+        select(SessionModel).where(SessionModel.token_hash == hash_session_token(active_raw))
+    ).scalar_one()
+    active_row.expires_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+    db.flush()
+    assert client.get("/api/auth/me").status_code == 401
+
+
+def test_inactive_account_and_origin_csrf_protections(
+    auth_client: tuple[TestClient, Session],
+) -> None:
+    """Inactive users are rejected and cross-origin / non-JSON requests are blocked."""
+    client, db = auth_client
+    email = f"inactive.{uuid.uuid4().hex[:8]}@example.com"
+    password = "CivicPulse-Inactive-Account-Test!"
+    user = User(
+        full_name="Inactive Citizen",
+        email=email,
+        password_hash=hash_password(password),
+        role=UserRole.CITIZEN.value,
+        is_active=False,
+    )
+    db.add(user)
+    db.flush()
+
+    csrf = _get_pre_auth_csrf(client)
+
+    # Cross-origin Origin rejected
+    evil_origin = client.post(
+        "/api/auth/login",
+        headers={"X-CSRF-Token": csrf, "Origin": "https://evil.example"},
+        json={"email": email, "password": password},
+    )
+    assert evil_origin.status_code == 403
+
+    # Non-JSON Content-Type rejected
+    form_attempt = client.post(
+        "/api/auth/login",
+        headers={"X-CSRF-Token": csrf, "Content-Type": "application/x-www-form-urlencoded"},
+        content=f"email={email}&password={password}",
+    )
+    assert form_attempt.status_code == 415
+
+    # Inactive user rejected
+    inactive_res = client.post(
+        "/api/auth/login",
+        headers={"X-CSRF-Token": csrf},
+        json={"email": email, "password": password},
+    )
+    assert inactive_res.status_code == 403
+
+
+def test_rate_limiting_returns_429(auth_client: tuple[TestClient, Session]) -> None:
+    """Repeated login failures trigger HTTP 429 with Retry-After."""
+    client, _ = auth_client
+    settings = get_settings()
+    csrf = _get_pre_auth_csrf(client)
+
+    for _ in range(settings.AUTH_LOGIN_RATE_LIMIT_MAX_ATTEMPTS):
+        res = client.post(
+            "/api/auth/login",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "email": f"ratelimit.{uuid.uuid4().hex[:6]}@example.com",
+                "password": "invalid-attempt-password",
+            },
+        )
+        assert res.status_code == 401
+
+    limited = client.post(
+        "/api/auth/login",
+        headers={"X-CSRF-Token": csrf},
+        json={"email": "another@example.com", "password": "invalid-attempt-password"},
+    )
+    assert limited.status_code == 429
+    assert "retry-after" in limited.headers
+
+
+def test_privileged_provisioning_and_role_based_portals(
+    auth_client: tuple[TestClient, Session],
+) -> None:
+    """Bootstrap creates admin/field_worker and backend strictly enforces role permissions."""
+    client, db = auth_client
+    seed_reference_data(db)
+    db.flush()
+
+    # Unauthenticated portal access denied
+    assert client.get("/api/portals/citizen").status_code == 401
+    assert client.get("/api/portals/admin").status_code == 401
+    assert client.get("/api/portals/worker").status_code == 401
+
+    # Field worker without department fails validation
+    with pytest.raises(ProvisioningError):
+        provision_privileged_user(
+            db,
+            full_name="No Dept Worker",
+            email=f"nodept.{uuid.uuid4().hex[:6]}@example.com",
+            password="Worker-Secure-Passphrase-2026!",
+            role=UserRole.FIELD_WORKER,
+        )
+
+    admin_email = f"admin.{uuid.uuid4().hex[:8]}@example.com"
+    admin_pw = "Admin-Secure-Passphrase-2026!"
+    provision_privileged_user(
+        db,
+        full_name="Civic Admin",
+        email=admin_email,
+        password=admin_pw,
+        role=UserRole.ADMIN,
+    )
+
+    worker_email = f"worker.{uuid.uuid4().hex[:8]}@example.com"
+    worker_pw = "Worker-Secure-Passphrase-2026!"
+    provision_privileged_user(
+        db,
+        full_name="Field Officer",
+        email=worker_email,
+        password=worker_pw,
+        role=UserRole.FIELD_WORKER,
+        department_identifier="Roads & Public Works",
+    )
+
+    citizen_email = f"citizen.{uuid.uuid4().hex[:8]}@example.com"
+    citizen_pw = "Citizen-Secure-Passphrase-2026!"
+    csrf = _get_pre_auth_csrf(client)
+    assert (
+        client.post(
+            "/api/auth/register",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "full_name": "Portal Citizen",
+                "email": citizen_email,
+                "password": citizen_pw,
+            },
+        ).status_code
+        == 201
+    )
+
+    # Verify citizen permissions
+    assert (
+        client.post(
+            "/api/auth/login",
+            headers={"X-CSRF-Token": _get_pre_auth_csrf(client)},
+            json={"email": citizen_email, "password": citizen_pw},
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/portals/citizen").status_code == 200
+    assert client.get("/api/portals/admin").status_code == 403
+    assert client.get("/api/portals/worker").status_code == 403
+
+    # Verify admin permissions
+    assert (
+        client.post(
+            "/api/auth/login",
+            headers={"X-CSRF-Token": _get_pre_auth_csrf(client)},
+            json={"email": admin_email, "password": admin_pw},
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/portals/admin").status_code == 200
+    assert client.get("/api/portals/citizen").status_code == 403
+    assert client.get("/api/portals/worker").status_code == 403
+
+    # Verify field_worker permissions
+    assert (
+        client.post(
+            "/api/auth/login",
+            headers={"X-CSRF-Token": _get_pre_auth_csrf(client)},
+            json={"email": worker_email, "password": worker_pw},
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/portals/worker").status_code == 200
+    assert client.get("/api/portals/admin").status_code == 403
+    assert client.get("/api/portals/citizen").status_code == 403
+
+
+def test_session_cleanup_removes_expired_and_revoked_sessions(
+    auth_client: tuple[TestClient, Session],
+) -> None:
+    """cleanup_expired_or_revoked_sessions deletes stale rows while preserving active ones."""
+    _, db = auth_client
+    email = f"cleanup.{uuid.uuid4().hex[:8]}@example.com"
+    user = User(
+        full_name="Cleanup User",
+        email=email,
+        password_hash=hash_password("Cleanup-Secure-Passphrase-2026!"),
+        role=UserRole.CITIZEN.value,
+        is_active=True,
+    )
+    db.add(user)
+    db.flush()
+
+    now = datetime.now(timezone.utc)
+    active_sess = SessionModel(
+        user_id=user.id,
+        token_hash=hash_session_token(f"active-{uuid.uuid4()}"),
+        expires_at=now + timedelta(hours=2),
+    )
+    expired_sess = SessionModel(
+        user_id=user.id,
+        token_hash=hash_session_token(f"expired-{uuid.uuid4()}"),
+        expires_at=now - timedelta(minutes=1),
+    )
+    revoked_sess = SessionModel(
+        user_id=user.id,
+        token_hash=hash_session_token(f"revoked-{uuid.uuid4()}"),
+        expires_at=now + timedelta(hours=2),
+        revoked_at=now - timedelta(minutes=1),
+    )
+    db.add_all([active_sess, expired_sess, revoked_sess])
+    db.flush()
+
+    removed = cleanup_expired_or_revoked_sessions(db, now=now)
+    db.flush()
+    assert removed >= 2
+
+    remaining_ids = set(
+        db.execute(select(SessionModel.id).where(SessionModel.user_id == user.id))
+        .scalars()
+        .all()
+    )
+    assert active_sess.id in remaining_ids
+    assert expired_sess.id not in remaining_ids
+    assert revoked_sess.id not in remaining_ids

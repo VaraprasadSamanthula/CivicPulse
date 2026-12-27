@@ -1,0 +1,26 @@
+# CivicPulse Backend Dependencies
+# Core API framework & ASGI server
+fastapi==0.168.4
+uvicorn[standard]==0.58.0
+
+# Validation & configuration
+pydantic==2.14.4
+pydantic-settings==2.16.4
+email-validator==2.4.0
+
+# Authentication & password hashing (Phase 3)
+argon2-cffi==25.1.0
+
+# Database, PostgreSQL driver, PostGIS ORM, and migrations (Phase 2)
+sqlalchemy==2.1.10
+psycopg[binary]==3.3.11
+geoalchemy2==0.21.0
+alembic==1.20.1
+
+# HTTP client, multipart parsing & server-side image sanitization (Phase 4 Supabase Storage + Testing)
+httpx==0.29.0
+pillow==13.0.0
+python-multipart==0.0.37
+
+# Testing
+pytest==9.2.0

@@ -1,0 +1,267 @@
+import { CssBaseline, ThemeProvider } from '@mui/material';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import * as authApi from '../api/auth';
+import * as complaintsApi from '../api/complaints';
+import * as healthApi from '../api/health';
+import * as phase5Api from '../api/phase5';
+import { AuthProvider } from '../context/AuthContext';
+import { AppRoutes } from '../routes/AppRoutes';
+import { civicPulseTheme } from '../theme/theme';
+import type { AuthUser } from '../types/auth';
+
+const CITIZEN_USER: AuthUser = {
+  id: '11111111-1111-1111-1111-111111111111',
+  full_name: 'Asha Citizen',
+  email: 'asha@example.com',
+  role: 'citizen',
+  department_id: null,
+  is_active: true,
+  created_at: '2026-12-27T00:00:00Z',
+};
+
+const ADMIN_USER: AuthUser = {
+  ...CITIZEN_USER,
+  id: '22222222-2222-2222-2222-222222222222',
+  full_name: 'Civic Admin',
+  email: 'admin@example.com',
+  role: 'admin',
+};
+
+function renderApp(initialRoute = '/') {
+  return render(
+    <ThemeProvider theme={civicPulseTheme}>
+      <CssBaseline />
+      <MemoryRouter initialEntries={[initialRoute]}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>
+    </ThemeProvider>,
+  );
+}
+
+describe('CivicPulse Authentication, RBAC & Multilingual UI', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(healthApi, 'fetchHealthStatus').mockResolvedValue({
+      name: 'CivicPulse',
+      status: 'healthy',
+      version: '0.1.0',
+    });
+    Object.defineProperty(window.navigator, 'onLine', {
+      configurable: true,
+      value: true,
+    });
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+  });
+
+  it('redirects unauthenticated users from protected routes to /login and logs in to role portal', { timeout: 15000 }, async () => {
+    vi.spyOn(authApi, 'fetchCurrentUser').mockRejectedValue(
+      new Error('Unauthenticated'),
+    );
+    const loginSpy = vi.spyOn(authApi, 'loginUser').mockResolvedValue({
+      user: CITIZEN_USER,
+      csrf_token: 'session-csrf-token',
+    });
+    vi.spyOn(complaintsApi, 'fetchCitizenDashboard').mockResolvedValue({
+      total_complaints: 0,
+      pending_complaints: 0,
+      in_progress_complaints: 0,
+      resolved_complaints: 0,
+      supported_complaints_count: 0,
+      recent_complaints: [],
+      recent_updates: [],
+    });
+
+    const user = userEvent.setup();
+    renderApp('/citizen');
+
+    expect(
+      await screen.findByRole('heading', { name: 'Sign In to CivicPulse' }),
+    ).toBeInTheDocument();
+
+    // Client validation check
+    await user.click(screen.getByRole('button', { name: 'Sign In' }));
+    expect(
+      await screen.findByText(/Please enter a valid email address/i),
+    ).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/Email Address/i), 'asha@example.com');
+    const pwInput = screen.getByLabelText(/^Password/i);
+    await user.type(pwInput, 'CivicPulse-Secure-Passphrase-2026!');
+
+    // Toggle password visibility
+    await user.click(screen.getByRole('button', { name: /Show password/i }));
+    expect(pwInput).toHaveAttribute('type', 'text');
+
+    await user.click(screen.getByRole('button', { name: 'Sign In' }));
+
+    await waitFor(() => {
+      expect(loginSpy).toHaveBeenCalledWith({
+        email: 'asha@example.com',
+        password: 'CivicPulse-Secure-Passphrase-2026!',
+      });
+    });
+
+    expect(
+      await screen.findByRole('heading', { name: 'Welcome, Asha Citizen' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('asha@example.com')).toBeInTheDocument();
+  });
+
+  it('validates citizen registration and redirects to /login on success', { timeout: 15000 }, async () => {
+    vi.spyOn(authApi, 'fetchCurrentUser').mockRejectedValue(
+      new Error('Unauthenticated'),
+    );
+    const registerSpy = vi.spyOn(authApi, 'registerCitizen').mockResolvedValue({
+      user: CITIZEN_USER,
+      message: 'Account created successfully.',
+    });
+
+    const user = userEvent.setup();
+    renderApp('/register');
+
+    expect(
+      await screen.findByRole('heading', { name: 'Create Citizen Account' }),
+    ).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/Full Name/i), 'Asha Citizen');
+    await user.type(screen.getByLabelText(/Email Address/i), 'asha@example.com');
+    await user.type(screen.getByLabelText(/^Password/i), 'short');
+    await user.type(screen.getByLabelText(/Confirm Password/i), 'short');
+    await user.click(screen.getByRole('button', { name: 'Create Account' }));
+
+    expect(
+      await screen.findByText(/Password must be at least 15 characters long/i),
+    ).toBeInTheDocument();
+    expect(registerSpy).not.toHaveBeenCalled();
+
+    const pwField = screen.getByLabelText(/^Password/i);
+    const confirmField = screen.getByLabelText(/Confirm Password/i);
+    await user.clear(pwField);
+    await user.clear(confirmField);
+    await user.type(pwField, 'CivicPulse-Secure-Passphrase-2026!');
+    await user.type(confirmField, 'CivicPulse-Secure-Passphrase-2026!');
+    await user.click(screen.getByRole('button', { name: 'Create Account' }));
+
+    await waitFor(() => {
+      expect(registerSpy).toHaveBeenCalledTimes(1);
+    });
+
+    expect(
+      await screen.findByText(/Account created successfully\. Please sign in/i),
+    ).toBeInTheDocument();
+  });
+
+  it('restores authenticated session, blocks unauthorized role portal, and logs out cleanly', async () => {
+    vi.spyOn(authApi, 'fetchCurrentUser').mockResolvedValue({
+      user: CITIZEN_USER,
+      csrf_token: 'csrf-123',
+    });
+    vi.spyOn(complaintsApi, 'fetchCitizenDashboard').mockResolvedValue({
+      total_complaints: 0,
+      pending_complaints: 0,
+      in_progress_complaints: 0,
+      resolved_complaints: 0,
+      supported_complaints_count: 0,
+      recent_complaints: [],
+      recent_updates: [],
+    });
+    const logoutSpy = vi.spyOn(authApi, 'logoutUser').mockResolvedValue({
+      message: 'Signed out successfully.',
+    });
+
+    const user = userEvent.setup();
+    renderApp('/admin');
+
+    // Citizen attempting /admin is routed to /unauthorized
+    expect(
+      await screen.findByRole('heading', { name: 'Access Restricted' }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('link', { name: 'Go to My Portal' }));
+    expect(
+      await screen.findByRole('heading', { name: 'Welcome, Asha Citizen' }),
+    ).toBeInTheDocument();
+
+    // Sign out clears session and returns to login
+    const signOutButtons = screen.getAllByRole('button', { name: 'Sign Out' });
+    await user.click(signOutButtons[0]);
+
+    await waitFor(() => {
+      expect(logoutSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(
+      await screen.findByRole('heading', { name: 'Sign In to CivicPulse' }),
+    ).toBeInTheDocument();
+  });
+
+  it('redirects authenticated admin from /login directly to /admin', { timeout: 15000 }, async () => {
+    vi.spyOn(authApi, 'fetchCurrentUser').mockResolvedValue({
+      user: ADMIN_USER,
+      csrf_token: 'csrf-admin',
+    });
+    vi.spyOn(phase5Api, 'fetchNotifications').mockResolvedValue({
+      items: [],
+      unread_count: 0,
+      total: 0,
+    });
+    vi.spyOn(phase5Api, 'fetchAdminDashboard').mockResolvedValue({
+      total_complaints: 0,
+      reported_complaints: 0,
+      awaiting_triage_complaints: 0,
+      assigned_complaints: 0,
+      in_progress_complaints: 0,
+      pending_verification_complaints: 0,
+      resolved_complaints: 0,
+      reopened_complaints: 0,
+      overdue_complaints: 0,
+      high_priority_complaints: 0,
+      active_field_workers: 0,
+      department_workload: [],
+      recent_complaints: [],
+      priority_queue: [],
+      verification_queue: [],
+    });
+
+    renderApp('/login');
+
+    expect(
+      await screen.findByRole('heading', { name: 'Admin Operations — Civic Admin' }),
+    ).toBeInTheDocument();
+  });
+
+  it('switches between English and Telugu, updates document lang, and persists preference', async () => {
+    vi.spyOn(authApi, 'fetchCurrentUser').mockRejectedValue(
+      new Error('Unauthenticated'),
+    );
+
+    const user = userEvent.setup();
+    renderApp('/');
+
+    expect(document.documentElement.lang).toBe('en');
+
+    const langSelect = screen.getByRole('combobox', { name: 'Language' });
+    await user.click(langSelect);
+    await user.click(await screen.findByRole('option', { name: /తెలుగు/i }));
+
+    expect(
+      await screen.findByText('స్మార్ట్ పౌర సమస్యల నిర్వహణ వేదిక'),
+    ).toBeInTheDocument();
+    expect(document.documentElement.lang).toBe('te');
+    expect(window.localStorage.getItem('civicpulse_language')).toBe('te');
+  });
+});

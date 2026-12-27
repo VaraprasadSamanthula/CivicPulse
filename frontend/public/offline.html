@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#1D4ED8" />
+    <title>Offline — CivicPulse</title>
+    <style>
+      :root {
+        color-scheme: light;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background-color: #f8fafc;
+        color: #0f172a;
+        font-family: 'Inter', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+      }
+      main {
+        width: 100%;
+        max-width: 460px;
+        background-color: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 28px;
+        text-align: center;
+      }
+      .badge {
+        display: inline-block;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background-color: #eff6ff;
+        color: #1d4ed8;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        margin-bottom: 14px;
+      }
+      h1 {
+        margin: 0 0 12px;
+        font-size: 22px;
+        line-height: 1.3;
+      }
+      p {
+        margin: 0 0 20px;
+        color: #475569;
+        font-size: 15px;
+        line-height: 1.6;
+      }
+      button {
+        appearance: none;
+        border: none;
+        border-radius: 8px;
+        background-color: #1d4ed8;
+        color: #ffffff;
+        font-size: 15px;
+        font-weight: 600;
+        padding: 12px 20px;
+        min-height: 44px;
+        cursor: pointer;
+      }
+      button:hover {
+        background-color: #1e3a8a;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="badge">CivicPulse Offline</div>
+      <h1>Internet Connection Required</h1>
+      <p>
+        You are currently offline. Live civic issue reporting, backend status checks,
+        and municipal coordination require an active internet connection.
+      </p>
+      <button type="button" onclick="window.location.reload()">Try Again</button>
+    </main>
+  </body>
+</html>
