@@ -18,7 +18,7 @@
     "signOut": "Sign Out",
     "openMenu": "Open navigation menu",
     "closeMenu": "Close navigation menu",
-    "phaseBadge": "Phase 6: Pilot Release & Analytics",
+    "phaseBadge": "CivicPulse Pilot v1.0",
     "drawerNote": "Authenticated portals adapt automatically based on your verified role."
   },
   "home": {
@@ -150,7 +150,7 @@
     "inactive": "Inactive",
     "backendVerified": "Role authorization verified live against the FastAPI backend.",
     "verifyingPortal": "Verifying backend role authorization...",
-    "phaseNotice": "All Phase 1–6 citizen, field worker, and administrator capabilities are active in this pilot release."
+    "phaseNotice": "All citizen, field worker, and administrator capabilities are active in this release candidate."
   },
   "unauthorized": {
     "overline": "Error 403",
@@ -724,6 +724,11 @@
       "centroidLabel": "Approx Centroid",
       "dominantCategory": "Dominant Category"
     }
+  },
+  "account": {
+    "changePasswordTitle": "Update Account Password",
+    "changePasswordSubtitle": "Enter your current password and choose a new strong password for your CivicPulse account.",
+    "cancelButton": "Cancel"
   },
   "footer": {
     "tagline": "Smart Civic Intelligence Platform • Web & Installable PWA"

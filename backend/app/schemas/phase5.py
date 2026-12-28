@@ -386,6 +386,7 @@ class FieldWorkerUpdateRequest(BaseModel):
 class WorkerDashboardResponse(BaseModel):
     """Field worker portal operational metrics and upcoming tasks."""
 
+    department_name: str | None = None
     assigned_complaints: int
     pending_tasks: int
     in_progress_tasks: int

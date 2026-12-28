@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.models.assignment import Assignment
 from app.models.complaint import Complaint
 from app.models.complaint_image import ComplaintImage
+from app.models.department import Department
 from app.models.enums import (
     ComplaintPriority,
     ComplaintStatus,
@@ -119,7 +120,14 @@ def get_worker_dashboard(db: Session, *, current_worker: User) -> WorkerDashboar
         ).scalar_one()
     )
 
+    department_name: str | None = None
+    if current_worker.department_id is not None:
+        department_name = db.execute(
+            select(Department.name).where(Department.id == current_worker.department_id)
+        ).scalar_one_or_none()
+
     return WorkerDashboardResponse(
+        department_name=department_name,
         assigned_complaints=len(active_assignments),
         pending_tasks=pending,
         in_progress_tasks=in_progress,

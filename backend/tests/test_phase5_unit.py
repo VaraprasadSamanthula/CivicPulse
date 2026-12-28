@@ -8,6 +8,7 @@ import pytest
 from app.models.complaint import Complaint
 from app.models.enums import ComplaintPriority, ComplaintStatus, UserRole
 from app.models.user import User
+from app.schemas.phase5 import WorkerDashboardResponse
 from app.services.lifecycle import LifecycleTransitionError, validate_and_apply_transition
 from app.services.priority import calculate_priority_score, map_score_to_priority
 
@@ -182,3 +183,18 @@ def test_lifecycle_transition_matrix_enforces_valid_paths_and_roles() -> None:
         actor=admin,
     )
     assert len(db.added) == 6
+
+
+def test_worker_dashboard_response_supports_department_name() -> None:
+    """WorkerDashboardResponse serializes optional department_name safely."""
+    summary = WorkerDashboardResponse(
+        department_name="Stormwater & Drainage",
+        assigned_complaints=2,
+        pending_tasks=1,
+        in_progress_tasks=1,
+        awaiting_verification_tasks=0,
+        completed_tasks=3,
+        overdue_tasks=0,
+        active_tasks=[],
+    )
+    assert summary.department_name == "Stormwater & Drainage"

@@ -397,4 +397,72 @@ describe('CivicPulse Phase 5 Admin, Worker & Citizen Governance UI', () => {
     await user.click(screen.getByRole('button', { name: 'Request Reopening' }));
     await waitFor(() => expect(reopenSpy).toHaveBeenCalledTimes(1));
   });
+
+  it('resets AdminComplaintsPage filter across shared routes, shows Worker department chip, and opens Citizen Update Password dialog', { timeout: 30000 }, async () => {
+    vi.spyOn(authApi, 'fetchCurrentUser').mockResolvedValue({
+      user: ADMIN_USER,
+      csrf_token: 'csrf-admin',
+    });
+    vi.spyOn(phase5Api, 'fetchAdminDepartments').mockResolvedValue([]);
+    vi.spyOn(phase5Api, 'fetchAdminCategories').mockResolvedValue([]);
+    const listSpy = vi.spyOn(phase5Api, 'fetchAdminComplaints').mockResolvedValue({
+      items: [],
+      total: 0,
+      page: 1,
+      page_size: 15,
+    });
+
+    const user = userEvent.setup();
+    renderWithRoute('/admin/complaints');
+    await waitFor(() => expect(listSpy).toHaveBeenCalledWith(expect.objectContaining({ status: '' })));
+
+    await user.click(screen.getAllByRole('link', { name: 'Verification' })[0]);
+    await waitFor(() =>
+      expect(listSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'PENDING_VERIFICATION' }),
+      ),
+    );
+
+    vi.spyOn(authApi, 'fetchCurrentUser').mockResolvedValue({
+      user: { ...WORKER_USER, must_change_password: false },
+      csrf_token: 'csrf-worker',
+    });
+    vi.spyOn(phase5Api, 'fetchWorkerDashboard').mockResolvedValue({
+      department_name: 'Stormwater & Drainage',
+      assigned_complaints: 1,
+      pending_tasks: 1,
+      in_progress_tasks: 0,
+      awaiting_verification_tasks: 0,
+      completed_tasks: 2,
+      overdue_tasks: 0,
+      active_tasks: [],
+    });
+    renderWithRoute('/worker');
+    expect(await screen.findByText('Stormwater & Drainage', {}, { timeout: 6000 })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Update Password/i })).toBeInTheDocument();
+
+    vi.spyOn(authApi, 'fetchCurrentUser').mockResolvedValue({
+      user: CITIZEN_USER,
+      csrf_token: 'csrf-cit',
+    });
+    vi.spyOn(authApi, 'fetchRegistrationConfig').mockResolvedValue({
+      registration_available: true,
+      invite_code_required: false,
+      password_min_length: 8,
+      require_password_complexity: true,
+    });
+    vi.spyOn(complaintsApi, 'fetchCitizenDashboard').mockResolvedValue({
+      total_complaints: 0,
+      pending_complaints: 0,
+      in_progress_complaints: 0,
+      resolved_complaints: 0,
+      supported_complaints_count: 0,
+      recent_complaints: [],
+      recent_updates: [],
+    });
+    renderWithRoute('/citizen');
+    const pwButtons = await screen.findAllByRole('button', { name: /Update Password/i });
+    await user.click(pwButtons[pwButtons.length - 1]);
+    expect(await screen.findByText(/Update Account Password/i)).toBeInTheDocument();
+  });
 });

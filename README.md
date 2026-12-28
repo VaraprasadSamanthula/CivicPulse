@@ -4,7 +4,7 @@
 
 **CivicPulse** is a location-aware civic issue reporting and municipal coordination platform connecting **citizens**, **government authorities**, and **field workers**. It is being built as a modular monolithic full-stack web application on a zero-cost (`₹0`) infrastructure budget.
 
-> **Current Status:** **Phases 1–6** are implemented and verified locally + against live Supabase (`PostgreSQL 17.12` / `PostGIS 3.3.7` at `20261227_0003` + private `complaint-images` Storage bucket). Includes PWA Foundation, Argon2id Auth/RBAC/i18n, Citizen Portal, Admin & Field Worker Operations, and **Phase 6 PostGIS Spatial Intelligence, Administrative Analytics, Security Hardening & Zero-Cost Render Blueprint (`render.yaml`)**. See [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md), [docs/ANALYTICS.md](docs/ANALYTICS.md), and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+> **Current Status:** **Phases 1–7** (MVP completion, cross-portal refinements, and local release-readiness verification) are complete locally and against live Supabase (`PostgreSQL 17.12` / `PostGIS 3.3.7` at `20261227_0003` + private `complaint-images` Storage bucket). Includes PWA Foundation, Argon2id Auth/RBAC/i18n, Citizen Portal, Admin & Field Worker Operations, PostGIS Spatial Intelligence, Administrative Analytics, Security Hardening, and Zero-Cost Render Blueprint (`render.yaml` with `autoDeploy: false`). See [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md), [docs/CHECKPOINT.md](docs/CHECKPOINT.md), and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ---
 

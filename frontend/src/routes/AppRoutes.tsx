@@ -131,15 +131,24 @@ export function AppRoutes() {
 
           <Route element={<ProtectedRoute allowedRoles={['admin']} />}>
             <Route path={ROUTE_PATHS.ADMIN} element={<AdminDashboardPage />} />
-            <Route path={ROUTE_PATHS.ADMIN_COMPLAINTS} element={<AdminComplaintsPage />} />
+            <Route
+              path={ROUTE_PATHS.ADMIN_COMPLAINTS}
+              element={<AdminComplaintsPage key="admin-complaints-all" />}
+            />
             <Route
               path={ROUTE_PATHS.ADMIN_ASSIGNMENTS}
-              element={<AdminComplaintsPage initialStatus="UNDER_REVIEW" />}
+              element={
+                <AdminComplaintsPage
+                  key="admin-complaints-assignments"
+                  initialStatus="UNDER_REVIEW"
+                />
+              }
             />
             <Route
               path={ROUTE_PATHS.ADMIN_VERIFICATION}
               element={
                 <AdminComplaintsPage
+                  key="admin-complaints-verification"
                   initialStatus="PENDING_VERIFICATION"
                   pageTitleKey="admin.verification.queueTitle"
                 />
@@ -173,11 +182,11 @@ export function AppRoutes() {
             <Route path={ROUTE_PATHS.WORKER} element={<WorkerDashboardPage />} />
             <Route
               path={ROUTE_PATHS.WORKER_TASKS}
-              element={<WorkerTasksPage defaultMode="active" />}
+              element={<WorkerTasksPage key="worker-tasks-active" defaultMode="active" />}
             />
             <Route
               path={ROUTE_PATHS.WORKER_HISTORY}
-              element={<WorkerTasksPage defaultMode="history" />}
+              element={<WorkerTasksPage key="worker-tasks-history" defaultMode="history" />}
             />
             <Route
               path={ROUTE_PATHS.WORKER_TASK_DETAIL}

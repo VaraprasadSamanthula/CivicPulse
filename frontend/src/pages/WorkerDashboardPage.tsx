@@ -20,6 +20,7 @@ import { Link as RouterLink } from 'react-router-dom';
 
 import { getApiErrorMessage } from '../api/client';
 import { fetchWorkerDashboard } from '../api/phase5';
+import { AccountPasswordDialogButton } from '../components/AccountPasswordDialogButton';
 import { ComplaintStatusChip } from '../components/ComplaintStatusChip';
 import { PasswordRotationPrompt } from '../components/PasswordRotationPrompt';
 import { useAuth } from '../hooks/useAuth';
@@ -81,13 +82,18 @@ export function WorkerDashboardPage() {
             sx={{ justifyContent: 'space-between', alignItems: { sm: 'center' } }}
           >
             <Stack spacing={1}>
-              <Chip
-                size="small"
-                color="primary"
-                variant="outlined"
-                label={t('portals.field_worker.title')}
-                sx={{ alignSelf: 'flex-start' }}
-              />
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                <Chip
+                  size="small"
+                  color="primary"
+                  variant="outlined"
+                  label={t('portals.field_worker.title')}
+                />
+                {data?.department_name && (
+                  <Chip size="small" variant="outlined" label={data.department_name} />
+                )}
+                {user?.email && <Chip size="small" variant="outlined" label={user.email} />}
+              </Stack>
               <Typography variant="h4" component="h1">
                 {t('worker.dashboard.welcome', { name: user?.full_name ?? '' })}
               </Typography>
@@ -96,7 +102,8 @@ export function WorkerDashboardPage() {
               </Typography>
             </Stack>
 
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ flexWrap: 'wrap' }}>
+              {!user?.must_change_password && <AccountPasswordDialogButton />}
               <Button
                 component={RouterLink}
                 to={ROUTE_PATHS.WORKER_TASKS}

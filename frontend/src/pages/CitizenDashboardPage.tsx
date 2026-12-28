@@ -26,6 +26,7 @@ import { Link as RouterLink } from 'react-router-dom';
 
 import { getApiErrorMessage } from '../api/client';
 import { fetchCitizenDashboard } from '../api/complaints';
+import { AccountPasswordDialogButton } from '../components/AccountPasswordDialogButton';
 import { ComplaintStatusChip } from '../components/ComplaintStatusChip';
 import { useAuth } from '../hooks/useAuth';
 import { ROUTE_PATHS, buildComplaintDetailPath } from '../routes/routePaths';
@@ -127,16 +128,23 @@ export function CitizenDashboardPage() {
               </Typography>
             </Stack>
 
-            <Button
-              component={RouterLink}
-              to={ROUTE_PATHS.CITIZEN_REPORT}
-              variant="contained"
-              size="large"
-              startIcon={<AddCircleOutlinedIcon />}
-              sx={{ minHeight: 48, flexShrink: 0 }}
+            <Stack
+              direction={{ xs: 'column', sm: 'row' }}
+              spacing={1.5}
+              sx={{ alignItems: { sm: 'center' }, flexShrink: 0 }}
             >
-              {t('citizen.nav.reportIssue')}
-            </Button>
+              <AccountPasswordDialogButton />
+              <Button
+                component={RouterLink}
+                to={ROUTE_PATHS.CITIZEN_REPORT}
+                variant="contained"
+                size="large"
+                startIcon={<AddCircleOutlinedIcon />}
+                sx={{ minHeight: 48, flexShrink: 0 }}
+              >
+                {t('citizen.nav.reportIssue')}
+              </Button>
+            </Stack>
           </Stack>
         </CardContent>
       </Card>

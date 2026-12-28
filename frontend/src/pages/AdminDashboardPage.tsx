@@ -31,6 +31,7 @@ import { Link as RouterLink } from 'react-router-dom';
 
 import { getApiErrorMessage } from '../api/client';
 import { fetchAdminDashboard } from '../api/phase5';
+import { AccountPasswordDialogButton } from '../components/AccountPasswordDialogButton';
 import { ComplaintStatusChip } from '../components/ComplaintStatusChip';
 import { useAuth } from '../hooks/useAuth';
 import { ROUTE_PATHS, buildAdminComplaintDetailPath } from '../routes/routePaths';
@@ -168,6 +169,7 @@ export function AdminDashboardPage() {
               >
                 {t('admin.nav.hotspots')}
               </Button>
+              <AccountPasswordDialogButton />
             </Stack>
           </Stack>
         </CardContent>

@@ -225,6 +225,7 @@ export interface WorkerTaskDetail extends WorkerTaskSummary {
 }
 
 export interface WorkerDashboardData {
+  department_name?: string | null;
   assigned_complaints: number;
   pending_tasks: number;
   in_progress_tasks: number;
