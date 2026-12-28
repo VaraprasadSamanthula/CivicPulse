@@ -57,6 +57,10 @@ from app.services.lifecycle import (
     record_audit_log,
 )
 from app.services.priority import calculate_priority_score
+from app.services.text_similarity import (
+    compute_tfidf_cosine_similarities,
+    tokenize_multilingual,
+)
 
 PENDING_STATUSES = {
     ComplaintStatus.REPORTED.value,
@@ -117,14 +121,8 @@ class DomainError(Exception):
 
 
 def tokenize_for_similarity(text: str | None) -> set[str]:
-    """Extract normalized meaningful tokens for lightweight explainable similarity."""
-    if not text:
-        return set()
-    return {
-        token
-        for token in _WORD_RE.findall(text.lower())
-        if token not in _STOPWORDS
-    }
+    """Extract normalized meaningful English and Telugu tokens for explainable similarity."""
+    return set(tokenize_multilingual(text))
 
 
 def compute_text_similarity(
@@ -132,19 +130,12 @@ def compute_text_similarity(
     candidate_title: str,
     candidate_description: str,
 ) -> float:
-    """Compute bounded Jaccard token similarity (0.0 to 1.0) without external ML/AI APIs."""
-    source_tokens = tokenize_for_similarity(source_text)
-    if not source_tokens:
-        return 0.0
-    candidate_tokens = tokenize_for_similarity(
-        f"{candidate_title} {candidate_description}"
+    """Compute bounded multilingual TF-IDF cosine similarity (0.0 to 1.0)."""
+    scored = compute_tfidf_cosine_similarities(
+        source_text,
+        [f"{candidate_title} {candidate_description}"],
     )
-    if not candidate_tokens:
-        return 0.0
-    union = source_tokens | candidate_tokens
-    if not union:
-        return 0.0
-    return round(len(source_tokens & candidate_tokens) / len(union), 2)
+    return scored[0][0] if scored else 0.0
 
 
 def format_distance_range_label(distance_meters: int) -> str:
@@ -789,11 +780,15 @@ def find_duplicate_suggestions(
     payload: DuplicateSuggestionsRequest,
     settings: Settings,
 ) -> DuplicateSuggestionsResponse:
-    """Find privacy-safe geospatial duplicate candidates using PostGIS ST_DWithin."""
+    """Find privacy-safe duplicate candidates combining PostGIS ST_DWithin, category relevance, and multilingual TF-IDF."""
     radius_meters = settings.DUPLICATE_SEARCH_RADIUS_METERS
     lookback_days = settings.DUPLICATE_LOOKBACK_DAYS
     cutoff = datetime.now(timezone.utc) - timedelta(days=lookback_days)
     target_point = make_geography_point(payload.longitude, payload.latitude)
+
+    selected_dept_id = db.execute(
+        select(Category.default_department_id).where(Category.id == payload.category_id)
+    ).scalar_one_or_none()
 
     geom_col = cast(Complaint.location, Geometry(geometry_type="POINT", srid=4326))
     distance_expr = ST_Distance(Complaint.location, target_point)
@@ -805,6 +800,7 @@ def find_duplicate_suggestions(
             Complaint.citizen_id,
             Complaint.category_id,
             Category.name,
+            Category.default_department_id,
             Complaint.title,
             Complaint.description,
             Complaint.status,
@@ -821,28 +817,64 @@ def find_duplicate_suggestions(
             & (viewer_support.user_id == current_user.id),
         )
         .where(
-            Complaint.category_id == payload.category_id,
             Complaint.is_community_visible.is_(True),
             Complaint.status.in_(ACTIVE_COMMUNITY_STATUSES),
             Complaint.created_at >= cutoff,
             ST_DWithin(Complaint.location, target_point, float(radius_meters)),
         )
         .order_by(asc(distance_expr), desc(Complaint.created_at))
-        .limit(12)
+        .limit(20)
     )
     rows = db.execute(stmt).all()
-    support_counts, _ = _load_complaint_counts(db, [r.id for r in rows])
+    if not rows:
+        return DuplicateSuggestionsResponse(
+            radius_meters=radius_meters,
+            lookback_days=lookback_days,
+            suggestions=[],
+        )
 
+    support_counts, _ = _load_complaint_counts(db, [r.id for r in rows])
     draft_text = " ".join(part for part in (payload.title, payload.description) if part)
+    candidate_corpus = [f"{r.title} {r.description} {r.name}" for r in rows]
+    tfidf_results = compute_tfidf_cosine_similarities(draft_text, candidate_corpus)
+
     suggestions: list[DuplicateSuggestionRead] = []
-    for row in rows:
+    for row, (similarity, matched_terms) in zip(rows, tfidf_results, strict=True):
+        is_same_category = row.category_id == payload.category_id
+        is_same_department = (
+            selected_dept_id is not None
+            and row.default_department_id == selected_dept_id
+        )
+        # Only surface cross-category nearby issues when TF-IDF text similarity is meaningful.
+        if not is_same_category and similarity < 0.25:
+            continue
+
         distance_m = max(0, int(round(float(row.distance_m))))
-        similarity = compute_text_similarity(draft_text, row.title, row.description)
         distance_range = format_distance_range_label(distance_m)
-        if similarity >= 0.2:
+        geo_score = max(0.0, 1.0 - (distance_m / max(float(radius_meters), 1.0)))
+        cat_score = 1.0 if is_same_category else (0.4 if is_same_department else 0.0)
+        match_score = round(
+            min(1.0, 0.45 * geo_score + 0.35 * similarity + 0.20 * cat_score),
+            2,
+        )
+
+        match_reasons: list[str] = [distance_range]
+        if is_same_category:
+            match_reasons.append(f"Same category ({row.name})")
+        elif is_same_department:
+            match_reasons.append(f"Same department ({row.name})")
+        else:
+            match_reasons.append(f"Related issue ({row.name})")
+
+        if similarity >= 0.15 and matched_terms:
+            preview_terms = ", ".join(matched_terms[:3])
+            match_reasons.append(
+                f"TF-IDF text similarity {int(similarity * 100)}% ({preview_terms})"
+            )
             reason = (
-                f"Same category ({row.name}), {distance_range.lower()}, "
-                f"with {int(similarity * 100)}% keyword overlap."
+                f"{'Same' if is_same_category else 'Related'} category ({row.name}), "
+                f"{distance_range.lower()}, with {int(similarity * 100)}% TF-IDF text match "
+                f"({preview_terms})."
             )
         else:
             reason = f"Same category ({row.name}) reported {distance_range.lower()}."
@@ -864,6 +896,9 @@ def find_duplicate_suggestions(
                 ),
                 reason=reason,
                 similarity_score=similarity,
+                match_score=match_score,
+                category_match=is_same_category,
+                match_reasons=match_reasons,
                 is_own_complaint=is_own,
                 viewer_has_supported=viewer_has_supported,
                 can_support=can_support,
@@ -871,7 +906,9 @@ def find_duplicate_suggestions(
             )
         )
 
-    suggestions.sort(key=lambda item: (item.distance_meters, -item.similarity_score))
+    suggestions.sort(
+        key=lambda item: (-item.match_score, -item.similarity_score, item.distance_meters)
+    )
     return DuplicateSuggestionsResponse(
         radius_meters=radius_meters,
         lookback_days=lookback_days,

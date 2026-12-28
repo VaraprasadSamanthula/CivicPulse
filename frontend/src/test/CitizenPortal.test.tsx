@@ -1,5 +1,5 @@
 import { CssBaseline, ThemeProvider } from '@mui/material';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -366,5 +366,153 @@ describe('CivicPulse Phase 4 Citizen Portal UI', () => {
     });
     await user.click(withdrawButtons[withdrawButtons.length - 1]);
     await waitFor(() => expect(withdrawSpy).toHaveBeenCalledTimes(1));
+  });
+
+  it('provides advisory category suggestions, voice input states (unsupported, transcript, permission error), and duplicate match reasons', { timeout: 20000 }, async () => {
+    const secondCategory: CategoryItem = {
+      id: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+      name: 'Water Supply Issues',
+      name_te: 'త్రాగునీటి సరఫరా సమస్యలు',
+      description: 'Leaking mains or drinking water disruption',
+      default_department_id: 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee',
+      default_department_name: 'Water Supply & Distribution',
+    };
+    vi.spyOn(complaintsApi, 'fetchCategories').mockResolvedValue([CATEGORIES[0], secondCategory]);
+    const suggestSpy = vi.spyOn(complaintsApi, 'fetchCategorySuggestions').mockResolvedValue({
+      top_category_id: secondCategory.id,
+      is_uncertain: false,
+      status_message: 'Suggested category: Water Supply Issues (advisory only — please confirm).',
+      status_message_te: 'సూచించబడిన వర్గం: త్రాగునీటి సరఫరా సమస్యలు.',
+      model_version: 'lexicon-tfidf-v1',
+      suggestions: [
+        {
+          category_id: secondCategory.id,
+          category_name: secondCategory.name,
+          category_name_te: secondCategory.name_te,
+          department_id: secondCategory.default_department_id,
+          department_name: secondCategory.default_department_name,
+          confidence: 0.82,
+          confidence_band: 'high',
+          matched_signals: ['water', 'pipeline', 'leaking'],
+          explanation: 'Matched cues (water, pipeline, leaking) pointing to Water Supply Issues.',
+          explanation_te: 'గుర్తించిన అంశాలు ఆధారంగా సూచించబడింది.',
+        },
+      ],
+    });
+    vi.spyOn(complaintsApi, 'checkDuplicateSuggestions').mockResolvedValue({
+      radius_meters: 50,
+      lookback_days: 90,
+      suggestions: [
+        {
+          complaint_id: '99999999-9999-9999-9999-999999999999',
+          category_id: CATEGORIES[0].id,
+          category_name: CATEGORIES[0].name,
+          status: 'REPORTED',
+          support_count: 2,
+          distance_meters: 15,
+          distance_range_label: 'Within 15 m',
+          approx_area_label: 'Same block (~17.385, 78.487)',
+          reason: 'Related category (Potholes and Road Damage), within 15 m, with 55% TF-IDF text match.',
+          similarity_score: 0.55,
+          match_score: 0.72,
+          category_match: false,
+          match_reasons: ['Within 15 m', 'TF-IDF text similarity 55% (water, pipeline)'],
+          is_own_complaint: false,
+          viewer_has_supported: false,
+          can_support: true,
+          created_at: '2026-12-28T08:00:00Z',
+        },
+      ],
+    });
+
+    // 1. Unsupported browser voice fallback keeps manual input working seamlessly
+    const winAny = window as unknown as Record<string, unknown>;
+    delete winAny.SpeechRecognition;
+    delete winAny.webkitSpeechRecognition;
+
+    const user = userEvent.setup();
+    const firstView = renderCitizenApp('/citizen/report');
+
+    expect(
+      await screen.findByText(/Browser voice recognition is unavailable in this browser/i),
+    ).toBeInTheDocument();
+
+    // Typing complaint triggers advisory suggestion without auto-overwriting default category
+    await user.type(screen.getByLabelText(/Issue Title/i), 'Water pipeline leaking');
+    await user.type(
+      screen.getByLabelText(/Detailed Description/i),
+      'Drinking water pipe burst flooding lane cleanly.',
+    );
+
+    await waitFor(() => expect(suggestSpy).toHaveBeenCalled());
+    expect(await screen.findByText(/High Confidence \(82%\)/i)).toBeInTheDocument();
+
+    // Explicit Apply switches category cleanly; never auto-submits
+    await user.click(screen.getByRole('button', { name: /Apply Suggestion/i }));
+    expect(await screen.findByRole('button', { name: /Applied/i })).toBeInTheDocument();
+
+    // Run duplicate check -> verifies enhanced TF-IDF badge & Related Category badge
+    await user.type(screen.getByLabelText(/^Latitude/i), '17.385');
+    await user.type(screen.getByLabelText(/^Longitude/i), '78.4867');
+    await user.click(screen.getByRole('button', { name: /Confirm Location/i }));
+    await user.click(screen.getByRole('button', { name: /Review & Check Nearby Issues/i }));
+    expect(await screen.findByText('Related Category')).toBeInTheDocument();
+    expect(await screen.findByText(/Text Match: 55%/i)).toBeInTheDocument();
+    firstView.unmount();
+
+    // 2. Supported SpeechRecognition mock -> Start Voice, transcript append, permission denied recovery
+    type MockSpeechShape = {
+      lang: string;
+      continuous: boolean;
+      interimResults: boolean;
+      onstart?: () => void;
+      onresult?: (e: unknown) => void;
+      onerror?: (e: { error: string }) => void;
+      onend?: () => void;
+      start: () => void;
+      stop: () => void;
+      abort: () => void;
+    };
+    const createdRecognizers: MockSpeechShape[] = [];
+    const MockSpeechRecognition = vi.fn(function MockSpeechCtor() {
+      const rec: MockSpeechShape = {
+        lang: 'en-IN',
+        continuous: true,
+        interimResults: true,
+        start: vi.fn(() => {
+          rec.onstart?.();
+        }),
+        stop: vi.fn(() => {
+          rec.onend?.();
+        }),
+        abort: vi.fn(),
+      };
+      createdRecognizers.push(rec);
+      return rec;
+    });
+    winAny.webkitSpeechRecognition = MockSpeechRecognition;
+
+    renderCitizenApp('/citizen/report');
+    const voiceBtn = await screen.findByRole('button', { name: /Start Voice Input/i });
+    await user.click(voiceBtn);
+    expect(createdRecognizers.length).toBeGreaterThanOrEqual(1);
+    const activeRec = createdRecognizers[createdRecognizers.length - 1];
+    act(() => {
+      activeRec.onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: true, 0: { transcript: 'Sewage water overflowing' } }],
+      });
+    });
+    expect(
+      await screen.findByDisplayValue(/Sewage water overflowing/i),
+    ).toBeInTheDocument();
+
+    act(() => {
+      activeRec.onerror?.({ error: 'not-allowed' });
+    });
+    expect(
+      await screen.findByText(/Microphone permission was denied/i),
+    ).toBeInTheDocument();
+    delete winAny.webkitSpeechRecognition;
   });
 });

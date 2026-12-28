@@ -302,7 +302,46 @@
     "duplicates": {
       "heading": "Possible Similar Community Issues Within {{radius}} m",
       "subtitle": "You can endorse an existing report below instead of creating a duplicate, or continue submitting your own separate complaint.",
-      "continueSeparate": "Continue Submitting Separate Complaint"
+      "continueSeparate": "Continue Submitting Separate Complaint",
+      "relatedCategory": "Related Category",
+      "textSimilarityBadge": "Text Match: {{pct}}%"
+    },
+    "aiCategory": {
+      "heading": "Smart Category Suggestion",
+      "advisoryBadge": "Advisory Only",
+      "analyzing": "Analyzing complaint description for category fit...",
+      "promptHelper": "Type at least 8 characters in the title or description to get an advisory category suggestion.",
+      "refreshButton": "Suggest Category",
+      "showButton": "Show Category Suggestion",
+      "ignoreButton": "Ignore",
+      "applyButton": "Apply Suggestion",
+      "appliedButton": "Applied",
+      "unavailableNotice": "Category suggestions are temporarily unavailable. You can select the category manually.",
+      "confidenceChip": "{{band}} Confidence ({{pct}}%)",
+      "band": {
+        "high": "High",
+        "medium": "Medium",
+        "low": "Low"
+      }
+    },
+    "voice": {
+      "heading": "Optional Voice Input (Beta)",
+      "listeningBadge": "Listening...",
+      "languageLabel": "Speech Language",
+      "langEnIn": "English (India)",
+      "langEnUs": "English (US)",
+      "langTeIn": "Telugu (India)",
+      "startButton": "Start Voice Input",
+      "stopButton": "Stop Recording",
+      "clearButton": "Clear Description",
+      "interimPrefix": "Hearing",
+      "unsupportedNotice": "Browser voice recognition is unavailable in this browser. Manual typing works normally.",
+      "permissionDenied": "Microphone permission was denied. Allow microphone access in browser settings or type manually.",
+      "noMicrophone": "No active microphone device was detected. Please type your description manually.",
+      "noSpeech": "No speech was captured. Try speaking closer to the microphone or type manually.",
+      "networkError": "Browser speech recognition service could not connect. Please type your description manually.",
+      "genericError": "Voice recognition stopped unexpectedly. You can continue typing manually.",
+      "privacyDisclosure": "Speech recognition runs via your browser's speech service; CivicPulse does not record or store raw audio. Always review and edit transcribed text before submitting."
     },
     "myComplaints": {
       "pageTitle": "My Submitted Complaints",

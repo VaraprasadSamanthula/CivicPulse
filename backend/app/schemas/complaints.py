@@ -297,10 +297,48 @@ class DuplicateSuggestionRead(BaseModel):
     approx_area_label: str
     reason: str
     similarity_score: float
+    match_score: float = 0.0
+    category_match: bool = True
+    match_reasons: list[str] = Field(default_factory=list)
     is_own_complaint: bool
     viewer_has_supported: bool
     can_support: bool
     created_at: datetime
+
+
+class CategorySuggestionRequest(BaseModel):
+    """Advisory category suggestion request payload."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, max_length=200)
+    description: str | None = Field(default=None, max_length=4000)
+
+
+class CategorySuggestionItemRead(BaseModel):
+    """Ranked category candidate with confidence band and bilingual explanation."""
+
+    category_id: uuid.UUID
+    category_name: str
+    category_name_te: str | None = None
+    department_id: uuid.UUID | None = None
+    department_name: str | None = None
+    confidence: float = Field(..., ge=0.0, le=1.0)
+    confidence_band: str
+    matched_signals: list[str] = Field(default_factory=list)
+    explanation: str
+    explanation_te: str
+
+
+class CategorySuggestionResponse(BaseModel):
+    """Response containing advisory category suggestions (never auto-applies)."""
+
+    suggestions: list[CategorySuggestionItemRead] = Field(default_factory=list)
+    top_category_id: uuid.UUID | None = None
+    is_uncertain: bool
+    status_message: str
+    status_message_te: str
+    model_version: str
 
 
 class DuplicateSuggestionsResponse(BaseModel):

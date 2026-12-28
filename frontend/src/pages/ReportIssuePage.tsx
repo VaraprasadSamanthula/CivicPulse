@@ -25,16 +25,20 @@ import {
   checkDuplicateSuggestions,
   createComplaint,
   fetchCategories,
+  fetchCategorySuggestions,
   supportComplaint,
   uploadComplaintImage,
   withdrawComplaintSupport,
 } from '../api/complaints';
+import { CategorySuggestionPanel } from '../components/CategorySuggestionPanel';
 import { DuplicateSuggestionsPanel } from '../components/DuplicateSuggestionsPanel';
 import { LocationPickerMap } from '../components/LocationPickerMap';
 import { PhotoEvidencePicker } from '../components/PhotoEvidencePicker';
+import { VoiceDescriptionControls } from '../components/VoiceDescriptionControls';
 import { ROUTE_PATHS, buildComplaintDetailPath } from '../routes/routePaths';
 import type {
   CategoryItem,
+  CategorySuggestionResponse,
   ComplaintDetail,
   DuplicateSuggestionItem,
 } from '../types/complaints';
@@ -73,6 +77,51 @@ export function ReportIssuePage() {
   const [submitting, setSubmitting] = useState(false);
   const [createdComplaint, setCreatedComplaint] = useState<ComplaintDetail | null>(null);
   const [partialPhotoWarning, setPartialPhotoWarning] = useState<string | null>(null);
+
+  const [suggestionResult, setSuggestionResult] = useState<CategorySuggestionResponse | null>(null);
+  const [suggestionLoading, setSuggestionLoading] = useState(false);
+  const [suggestionError, setSuggestionError] = useState<string | null>(null);
+  const [suggestionDismissed, setSuggestionDismissed] = useState(false);
+  const [suggestionRefreshTick, setSuggestionRefreshTick] = useState(0);
+
+  const combinedSuggestionText = `${title.trim()} ${description.trim()}`.trim();
+  const canSuggestCategory = combinedSuggestionText.length >= 8;
+
+  useEffect(() => {
+    if (!canSuggestCategory) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setSuggestionLoading(true);
+      setSuggestionError(null);
+      fetchCategorySuggestions(
+        { title: title.trim() || undefined, description: description.trim() || undefined },
+        controller.signal,
+      )
+        .then((res) => {
+          if (!controller.signal.aborted) {
+            setSuggestionResult(res);
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setSuggestionError(t('citizen.aiCategory.unavailableNotice'));
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setSuggestionLoading(false);
+          }
+        });
+    }, 500);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [canSuggestCategory, title, description, suggestionRefreshTick, t]);
 
   useEffect(() => {
     let active = true;
@@ -356,6 +405,21 @@ export function ReportIssuePage() {
                   fullWidth
                 />
 
+                <VoiceDescriptionControls
+                  disabled={submitting}
+                  hasText={description.trim().length > 0}
+                  onAppendTranscript={(spokenChunk) => {
+                    setDescription((prev) =>
+                      prev.trim() ? `${prev.trim()} ${spokenChunk}` : spokenChunk,
+                    );
+                    setReviewReady(false);
+                  }}
+                  onClearText={() => {
+                    setDescription('');
+                    setReviewReady(false);
+                  }}
+                />
+
                 <TextField
                   required
                   multiline
@@ -369,6 +433,24 @@ export function ReportIssuePage() {
                   slotProps={{ htmlInput: { maxLength: 4000 } }}
                   helperText={t('citizen.reportForm.descriptionHelper')}
                   fullWidth
+                />
+
+                <CategorySuggestionPanel
+                  loading={canSuggestCategory && suggestionLoading}
+                  error={canSuggestCategory ? suggestionError : null}
+                  result={canSuggestCategory ? suggestionResult : null}
+                  selectedCategoryId={categoryId}
+                  dismissed={suggestionDismissed}
+                  canRequestManual={canSuggestCategory}
+                  onRequestRefresh={() => {
+                    setSuggestionDismissed(false);
+                    setSuggestionRefreshTick((prev) => prev + 1);
+                  }}
+                  onApplyCategory={(nextCatId) => {
+                    setCategoryId(nextCatId);
+                    setReviewReady(false);
+                  }}
+                  onDismiss={() => setSuggestionDismissed(true)}
                 />
 
                 <TextField

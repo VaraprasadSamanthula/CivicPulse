@@ -166,10 +166,40 @@ export interface DuplicateSuggestionItem {
   approx_area_label: string;
   reason: string;
   similarity_score: number;
+  match_score?: number;
+  category_match?: boolean;
+  match_reasons?: string[];
   is_own_complaint: boolean;
   viewer_has_supported: boolean;
   can_support: boolean;
   created_at: string;
+}
+
+export interface CategorySuggestionPayload {
+  title?: string;
+  description?: string;
+}
+
+export interface CategorySuggestionItem {
+  category_id: string;
+  category_name: string;
+  category_name_te?: string | null;
+  department_id: string | null;
+  department_name: string | null;
+  confidence: number;
+  confidence_band: 'high' | 'medium' | 'low' | string;
+  matched_signals: string[];
+  explanation: string;
+  explanation_te: string;
+}
+
+export interface CategorySuggestionResponse {
+  suggestions: CategorySuggestionItem[];
+  top_category_id: string | null;
+  is_uncertain: boolean;
+  status_message: string;
+  status_message_te: string;
+  model_version: string;
 }
 
 export interface DuplicateSuggestionsResponse {

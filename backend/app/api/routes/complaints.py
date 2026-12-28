@@ -33,6 +33,9 @@ from app.models.enums import ComplaintStatus, ImagePurpose, UserRole
 from app.models.user import User
 from app.schemas.complaints import (
     CategoryRead,
+    CategorySuggestionItemRead,
+    CategorySuggestionRequest,
+    CategorySuggestionResponse,
     CitizenDashboardResponse,
     ComplaintCreateRequest,
     ComplaintDetailRead,
@@ -48,6 +51,7 @@ from app.schemas.complaints import (
     SupportActionResponse,
     SupportedIssueItemRead,
 )
+from app.services.category_classifier import suggest_complaint_categories
 from app.services.complaints import (
     DomainError,
     add_complaint_support,
@@ -144,6 +148,55 @@ def read_citizen_supported_issues(
 ) -> list[SupportedIssueItemRead]:
     _apply_no_store_headers(response)
     return list_supported_issues(db, current_user=current_user)
+
+
+@router.post(
+    "/complaints/category-suggestions",
+    response_model=CategorySuggestionResponse,
+    summary="Advisory English/Telugu category suggestions from draft title and description",
+)
+def post_category_suggestions(
+    payload: CategorySuggestionRequest,
+    response: Response,
+    current_user: User = Depends(require_roles(UserRole.CITIZEN)),
+    _csrf: object = Depends(require_session_csrf),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> CategorySuggestionResponse:
+    _apply_no_store_headers(response)
+    _enforce_rate_limit(
+        bucket_key=f"cat_suggest:{current_user.id}",
+        max_attempts=settings.GEOSPATIAL_RATE_LIMIT_MAX_ATTEMPTS,
+        window_seconds=settings.GEOSPATIAL_RATE_LIMIT_WINDOW_SECONDS,
+        detail="Too many category suggestion requests. Please wait a moment and try again.",
+    )
+    result = suggest_complaint_categories(
+        db,
+        title=payload.title,
+        description=payload.description,
+    )
+    return CategorySuggestionResponse(
+        suggestions=[
+            CategorySuggestionItemRead(
+                category_id=item.category_id,
+                category_name=item.category_name,
+                category_name_te=item.category_name_te,
+                department_id=item.department_id,
+                department_name=item.department_name,
+                confidence=item.confidence,
+                confidence_band=item.confidence_band,
+                matched_signals=item.matched_signals,
+                explanation=item.explanation,
+                explanation_te=item.explanation_te,
+            )
+            for item in result.suggestions
+        ],
+        top_category_id=result.top_category_id,
+        is_uncertain=result.is_uncertain,
+        status_message=result.status_message,
+        status_message_te=result.status_message_te,
+        model_version=result.model_version,
+    )
 
 
 @router.post(

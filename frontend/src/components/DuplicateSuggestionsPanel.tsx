@@ -62,8 +62,25 @@ export function DuplicateSuggestionsPanel({
                     >
                       <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
                         <Chip size="small" label={item.category_name} color="primary" variant="outlined" />
+                        {item.category_match === false && (
+                          <Chip
+                            size="small"
+                            label={t('citizen.duplicates.relatedCategory')}
+                            color="secondary"
+                            variant="outlined"
+                          />
+                        )}
                         <ComplaintStatusChip status={item.status} />
                         <Chip size="small" label={item.distance_range_label} variant="outlined" />
+                        {typeof item.similarity_score === 'number' && item.similarity_score > 0 && (
+                          <Chip
+                            size="small"
+                            label={t('citizen.duplicates.textSimilarityBadge', {
+                              pct: Math.round(item.similarity_score * 100),
+                            })}
+                            variant="outlined"
+                          />
+                        )}
                       </Stack>
                       <Typography variant="caption" color="text.secondary">
                         {t('citizen.supportCountLabel', { count: item.support_count })}
@@ -76,6 +93,13 @@ export function DuplicateSuggestionsPanel({
                     <Typography variant="body2" color="text.secondary">
                       {item.reason}
                     </Typography>
+                    {item.match_reasons && item.match_reasons.length > 0 && (
+                      <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: 'wrap' }}>
+                        {item.match_reasons.map((r) => (
+                          <Chip key={r} size="small" variant="outlined" label={r} />
+                        ))}
+                      </Stack>
+                    )}
 
                     <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
                       {item.is_own_complaint ? (

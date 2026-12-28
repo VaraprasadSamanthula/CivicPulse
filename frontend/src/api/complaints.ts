@@ -1,6 +1,8 @@
 import { apiClient } from './client';
 import type {
   CategoryItem,
+  CategorySuggestionPayload,
+  CategorySuggestionResponse,
   CitizenDashboardData,
   ComplaintCreatePayload,
   ComplaintDetail,
@@ -63,6 +65,18 @@ export async function createComplaint(
   payload: ComplaintCreatePayload,
 ): Promise<ComplaintDetail> {
   const response = await apiClient.post<ComplaintDetail>('/complaints', payload);
+  return response.data;
+}
+
+export async function fetchCategorySuggestions(
+  payload: CategorySuggestionPayload,
+  signal?: AbortSignal,
+): Promise<CategorySuggestionResponse> {
+  const response = await apiClient.post<CategorySuggestionResponse>(
+    '/complaints/category-suggestions',
+    payload,
+    { signal },
+  );
   return response.data;
 }
 

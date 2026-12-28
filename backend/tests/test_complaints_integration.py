@@ -564,3 +564,119 @@ def test_live_supabase_storage_bucket_roundtrip_and_cleanup(
             real_storage.delete_object(obj_path)
             with pytest.raises(FileNotFoundError):
                 real_storage.download_object(obj_path)
+
+
+def test_phase8a_category_suggestions_and_tfidf_duplicate_ranking(
+    citizen_db_client: tuple[TestClient, Session, InMemoryBucketTransport],
+) -> None:
+    """Verify DB-grounded category suggestions (English/Telugu) and PostGIS + TF-IDF duplicate ranking & privacy."""
+    client, db, _storage = citizen_db_client
+    _author, csrf_a = _create_and_login_citizen(client, db, full_name="Phase8A Author")
+
+    pothole_cat = db.execute(
+        select(Category).where(Category.name == "Potholes and Road Damage")
+    ).scalar_one()
+    other_cat = db.execute(select(Category).where(Category.name == "Others")).scalar_one()
+    light_cat = db.execute(
+        select(Category).where(Category.name == "Streetlight Problems")
+    ).scalar_one()
+
+    # 1. Live category suggestion endpoint queries civicpulse.categories for English & Telugu
+    en_sug = client.post(
+        "/api/complaints/category-suggestions",
+        headers={"X-CSRF-Token": csrf_a},
+        json={
+            "title": "Deep pothole on bus road",
+            "description": "Damaged asphalt pit causing two-wheeler accidents.",
+        },
+    )
+    assert en_sug.status_code == 200
+    assert en_sug.json()["top_category_id"] == str(pothole_cat.id)
+    assert en_sug.json()["is_uncertain"] is False
+
+    te_sug = client.post(
+        "/api/complaints/category-suggestions",
+        headers={"X-CSRF-Token": csrf_a},
+        json={
+            "title": "వీధి దీపం వెలగడం లేదు",
+            "description": "మా వీధిలో లైట్లు లేక చీకటిగా ఉంది.",
+        },
+    )
+    assert te_sug.status_code == 200
+    assert te_sug.json()["top_category_id"] == str(light_cat.id)
+
+    # 2. Seed nearby complaints at ~0m, ~18m:
+    #    - Community-visible Pothole report (English + Telugu mix)
+    #    - Community-visible unrelated Streetlight report at same location
+    #    - PRIVATE Pothole report (is_community_visible=False) — MUST NEVER LEAK!
+    assert (
+        client.post(
+            "/api/complaints",
+            headers={"X-CSRF-Token": csrf_a},
+            json={
+                "title": "Deep pothole pit damaging vehicles near central bus shelter",
+                "description": "గుంతలు వల్ల బస్సు స్టాప్ దగ్గర ప్రమాదాలు జరుగుతున్నాయి.",
+                "category_id": str(pothole_cat.id),
+                "latitude": 17.39200,
+                "longitude": 78.49200,
+                "is_community_visible": True,
+            },
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            "/api/complaints",
+            headers={"X-CSRF-Token": csrf_a},
+            json={
+                "title": "LED streetlight pole bulb broken",
+                "description": "Lamp flickering heavily at night near gate.",
+                "category_id": str(light_cat.id),
+                "latitude": 17.39200,
+                "longitude": 78.49200,
+                "is_community_visible": True,
+            },
+        ).status_code
+        == 201
+    )
+    priv_res = client.post(
+        "/api/complaints",
+        headers={"X-CSRF-Token": csrf_a},
+        json={
+            "title": "Private secret pothole central bus shelter report",
+            "description": "Confidential citizen pothole submission never consented public.",
+            "category_id": str(pothole_cat.id),
+            "latitude": 17.39200,
+            "longitude": 78.49200,
+            "is_community_visible": False,
+        },
+    )
+    assert priv_res.status_code == 201
+    priv_id = priv_res.json()["id"]
+
+    # Second citizen searches within 50m while mistakenly selecting "Others":
+    # TF-IDF high text overlap still finds the public Pothole match (`category_match=False`),
+    # skips the unrelated Streetlight match, and NEVER exposes the private complaint!
+    client.cookies.clear()
+    _viewer, csrf_b = _create_and_login_citizen(client, db, full_name="Phase8A Viewer")
+    dup_res = client.post(
+        "/api/complaints/duplicate-suggestions",
+        headers={"X-CSRF-Token": csrf_b},
+        json={
+            "category_id": str(other_cat.id),
+            "latitude": 17.39205,
+            "longitude": 78.49205,
+            "title": "Deep pothole pit near central bus shelter",
+            "description": "గుంతలు hurting commuters near bus stop.",
+        },
+    )
+    assert dup_res.status_code == 200
+    suggestions = dup_res.json()["suggestions"]
+    assert len(suggestions) == 1
+    match = suggestions[0]
+    assert match["complaint_id"] != priv_id
+    assert match["category_id"] == str(pothole_cat.id)
+    assert match["category_match"] is False
+    assert match["similarity_score"] >= 0.25
+    assert match["match_score"] > 0.4
+    assert len(match["match_reasons"]) >= 2
