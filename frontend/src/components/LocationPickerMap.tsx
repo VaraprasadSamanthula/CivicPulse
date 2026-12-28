@@ -229,6 +229,7 @@ export function LocationPickerMap({
             attribution={DEFAULT_ATTRIBUTION}
             url={DEFAULT_TILE_URL}
             eventHandlers={{
+              tileload: () => setTileUnavailable(false),
               tileerror: () => setTileUnavailable(true),
             }}
           />

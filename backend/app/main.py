@@ -20,9 +20,9 @@ APP_CSP_POLICY = (
     "worker-src 'self'; "
     "manifest-src 'self'; "
     "style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data: blob: https://*.tile.openstreetmap.org; "
+    "img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; "
     "font-src 'self' data:; "
-    "connect-src 'self' https://*.tile.openstreetmap.org"
+    "connect-src 'self' https://tile.openstreetmap.org https://*.tile.openstreetmap.org"
 )
 
 

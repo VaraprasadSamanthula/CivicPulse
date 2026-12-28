@@ -64,6 +64,7 @@ export function ReadOnlyLocationMap({
             attribution={ATTRIBUTION}
             url={TILE_URL}
             eventHandlers={{
+              tileload: () => setTileUnavailable(false),
               tileerror: () => setTileUnavailable(true),
             }}
           />

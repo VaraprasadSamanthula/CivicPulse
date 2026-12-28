@@ -66,6 +66,7 @@ def test_security_headers_and_optional_spa_serving(tmp_path: Path) -> None:
     assert spa_res.headers["x-frame-options"] == "DENY"
     assert "strict-origin-when-cross-origin" in spa_res.headers["referrer-policy"]
     assert "strict-transport-security" in spa_res.headers
+    assert "https://tile.openstreetmap.org" in spa_res.headers["content-security-policy"]
     assert "https://*.tile.openstreetmap.org" in spa_res.headers["content-security-policy"]
     assert spa_res.headers["cache-control"] == "no-cache"
 
