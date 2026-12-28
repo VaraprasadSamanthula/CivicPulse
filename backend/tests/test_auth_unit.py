@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 import pytest
 
+from app.api.dependencies.auth import AuthenticatedContext, get_authenticated_context
 from app.core.config import Settings, get_settings
 from app.core.rate_limit import InMemoryRateLimiter, auth_rate_limiter
 from app.core.security import (
@@ -27,6 +28,9 @@ from app.core.security import (
 )
 from app.db.session import get_db
 from app.main import create_application
+from app.models.enums import UserRole
+from app.models.session import Session as SessionModel
+from app.models.user import User
 from app.schemas.auth import RegisterRequest
 
 
@@ -293,6 +297,83 @@ def test_invite_registration_unit_endpoint_security_and_frontend_asset_scan() ->
         auth_rate_limiter.reset()
         app.dependency_overrides.clear()
 
+
+def test_change_password_policy_matrix_across_roles_and_modes() -> None:
+    """Backend /api/auth/change-password matches citizen pilot (8-char in invite/testing) vs privileged (15-char) policies."""
+    from datetime import datetime, timedelta, timezone
+
+    current_pw = "Current-Passphrase-2026!"
+    current_hash = hash_password(current_pw, policy="privileged")
+
+    def _run_change(role: UserRole, mode: str, new_pw: str) -> int:
+        auth_rate_limiter.reset()
+        invite = "PILOT-INVITE-9999" if mode == "invite" else ""
+        test_settings = Settings(
+            _env_file=None,
+            ENVIRONMENT="production",
+            AUTH_CSRF_SECRET="C" * 40,
+            REGISTRATION_MODE=mode,
+            PILOT_INVITE_CODE=invite,
+        )
+        session_id = uuid.uuid4()
+        user_obj = User(
+            id=uuid.uuid4(),
+            full_name=f"Policy {role.value}",
+            email=f"{role.value}@example.com",
+            password_hash=current_hash,
+            role=role.value,
+            is_active=True,
+        )
+        sess_obj = SessionModel(
+            id=session_id,
+            user_id=user_obj.id,
+            token_hash="h" * 64,
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        )
+        dummy_db = MagicMock()
+        app = create_application(test_settings)
+        app.dependency_overrides[get_settings] = lambda: test_settings
+        app.dependency_overrides[get_db] = lambda: dummy_db
+        app.dependency_overrides[get_authenticated_context] = lambda: AuthenticatedContext(
+            user=user_obj, session=sess_obj
+        )
+        csrf = create_session_csrf_token(session_id, test_settings.AUTH_CSRF_SECRET)
+        client = TestClient(app, base_url="https://testserver")
+        try:
+            res = client.post(
+                "/api/auth/change-password",
+                headers={"X-CSRF-Token": csrf, "Origin": "https://testserver"},
+                json={"current_password": current_pw, "new_password": new_pw},
+            )
+            return res.status_code
+        finally:
+            auth_rate_limiter.reset()
+            app.dependency_overrides.clear()
+
+    # Citizen in invite / testing mode -> 8-char complexity boundary (7 rejected, exactly 8 accepted)
+    assert len("Town#2a") == 7
+    assert len("Town#26a") == 8
+    assert len("AdminPass2026!") == 14
+    assert len("AdminPass2026!a") == 15
+
+    for mode in ("invite", "testing"):
+        assert _run_change(UserRole.CITIZEN, mode, "Town#2a") == 400
+        assert _run_change(UserRole.CITIZEN, mode, "Town#26a") == 200
+        assert _run_change(UserRole.CITIZEN, mode, "Password@123") == 400
+
+    # Citizen in open or disabled mode -> existing users remain able to change passwords under 15-char policy
+    for mode in ("open", "disabled"):
+        assert _run_change(UserRole.CITIZEN, mode, "Town#26a") == 400
+        assert _run_change(UserRole.CITIZEN, mode, "AdminPass2026!") == 400
+        assert _run_change(UserRole.CITIZEN, mode, "AdminPass2026!a") == 200
+
+    # Admin and field worker -> 15-char privileged policy regardless of mode (14 rejected, exactly 15 accepted)
+    for priv_role in (UserRole.ADMIN, UserRole.FIELD_WORKER):
+        for mode in ("invite", "testing", "open", "disabled"):
+            assert _run_change(priv_role, mode, "Town#26a") == 400
+            assert _run_change(priv_role, mode, "AdminPass2026!") == 400
+            assert _run_change(priv_role, mode, "AdminPass2026!a") == 200
+
     # Frontend production bundle (when built) must never embed PILOT_INVITE_CODE or env secret names
     real_dist = (Path(__file__).resolve().parents[2] / "frontend" / "dist").resolve()
     if (real_dist / "assets").is_dir():
@@ -390,3 +471,80 @@ def test_testing_registration_mode_settings_and_endpoint_contract() -> None:
     finally:
         auth_rate_limiter.reset()
         app.dependency_overrides.clear()
+
+
+def test_change_password_policy_matrix_across_roles_and_modes() -> None:
+    """Backend /api/auth/change-password matches citizen pilot (8-char in invite/testing) vs privileged (15-char) policies."""
+    from datetime import datetime, timedelta, timezone
+
+    current_pw = "Current-Passphrase-2026!"
+    current_hash = hash_password(current_pw, policy="privileged")
+
+    def _run_change(role: UserRole, mode: str, new_pw: str) -> int:
+        auth_rate_limiter.reset()
+        invite = "PILOT-INVITE-9999" if mode == "invite" else ""
+        test_settings = Settings(
+            _env_file=None,
+            ENVIRONMENT="production",
+            AUTH_CSRF_SECRET="C" * 40,
+            REGISTRATION_MODE=mode,
+            PILOT_INVITE_CODE=invite,
+        )
+        session_id = uuid.uuid4()
+        user_obj = User(
+            id=uuid.uuid4(),
+            full_name=f"Policy {role.value}",
+            email=f"{role.value}@example.com",
+            password_hash=current_hash,
+            role=role.value,
+            is_active=True,
+        )
+        sess_obj = SessionModel(
+            id=session_id,
+            user_id=user_obj.id,
+            token_hash="h" * 64,
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        )
+        dummy_db = MagicMock()
+        app = create_application(test_settings)
+        app.dependency_overrides[get_settings] = lambda: test_settings
+        app.dependency_overrides[get_db] = lambda: dummy_db
+        app.dependency_overrides[get_authenticated_context] = lambda: AuthenticatedContext(
+            user=user_obj, session=sess_obj
+        )
+        csrf = create_session_csrf_token(session_id, test_settings.AUTH_CSRF_SECRET)
+        client = TestClient(app, base_url="https://testserver")
+        try:
+            res = client.post(
+                "/api/auth/change-password",
+                headers={"X-CSRF-Token": csrf, "Origin": "https://testserver"},
+                json={"current_password": current_pw, "new_password": new_pw},
+            )
+            return res.status_code
+        finally:
+            auth_rate_limiter.reset()
+            app.dependency_overrides.clear()
+
+    # Citizen in invite / testing mode -> 8-char complexity boundary (7 rejected, exactly 8 accepted)
+    assert len("Town#2a") == 7
+    assert len("Town#26a") == 8
+    assert len("AdminPass2026!") == 14
+    assert len("AdminPass2026!a") == 15
+
+    for mode in ("invite", "testing"):
+        assert _run_change(UserRole.CITIZEN, mode, "Town#2a") == 400
+        assert _run_change(UserRole.CITIZEN, mode, "Town#26a") == 200
+        assert _run_change(UserRole.CITIZEN, mode, "Password@123") == 400
+
+    # Citizen in open or disabled mode -> existing users remain able to change passwords under 15-char policy
+    for mode in ("open", "disabled"):
+        assert _run_change(UserRole.CITIZEN, mode, "Town#26a") == 400
+        assert _run_change(UserRole.CITIZEN, mode, "AdminPass2026!") == 400
+        assert _run_change(UserRole.CITIZEN, mode, "AdminPass2026!a") == 200
+
+    # Admin and field worker -> 15-char privileged policy regardless of mode (14 rejected, exactly 15 accepted)
+    for priv_role in (UserRole.ADMIN, UserRole.FIELD_WORKER):
+        for mode in ("invite", "testing", "open", "disabled"):
+            assert _run_change(priv_role, mode, "Town#26a") == 400
+            assert _run_change(priv_role, mode, "AdminPass2026!") == 400
+            assert _run_change(priv_role, mode, "AdminPass2026!a") == 200

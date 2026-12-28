@@ -421,7 +421,7 @@ def change_password(
 
     password_policy: PasswordPolicyKind = (
         "citizen_pilot"
-        if ctx.user.role == UserRole.CITIZEN.value and settings.effective_registration_mode != "open"
+        if ctx.user.role == UserRole.CITIZEN.value and settings.citizen_pilot_password_policy_required
         else "privileged"
     )
     try:

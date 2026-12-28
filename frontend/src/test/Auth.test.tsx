@@ -9,6 +9,7 @@ import * as complaintsApi from '../api/complaints';
 import * as healthApi from '../api/health';
 import * as phase5Api from '../api/phase5';
 import { AuthProvider } from '../context/AuthContext';
+import { ChangePasswordForm } from '../components/ChangePasswordForm';
 import i18n from '../i18n';
 import { AppRoutes } from '../routes/AppRoutes';
 import { civicPulseTheme } from '../theme/theme';
@@ -498,5 +499,110 @@ describe('CivicPulse Authentication, RBAC & Multilingual UI', () => {
         password: 'Town#26a',
       });
     });
+  });
+
+  it('enforces role and registration-mode password policies consistently in ChangePasswordForm', { timeout: 25000 }, async () => {
+    function renderForm() {
+      return render(
+        <ThemeProvider theme={civicPulseTheme}>
+          <CssBaseline />
+          <MemoryRouter>
+            <AuthProvider>
+              <ChangePasswordForm />
+            </AuthProvider>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+    }
+
+    const user = userEvent.setup();
+
+    // 1. Citizen + testing mode -> 7-char rejected, exact 8-char accepted
+    vi.spyOn(authApi, 'fetchCurrentUser').mockResolvedValue({
+      user: CITIZEN_USER,
+      csrf_token: 'csrf-cit',
+    });
+    vi.spyOn(authApi, 'fetchRegistrationConfig').mockResolvedValue({
+      registration_available: true,
+      invite_code_required: false,
+      password_min_length: 8,
+      require_password_complexity: true,
+    });
+    const pwSpy = vi.spyOn(authApi, 'changePassword').mockResolvedValue({
+      message: 'Password updated successfully.',
+    });
+
+    const first = renderForm();
+    expect(await screen.findByText('At least 8 characters')).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/Current Password/i), 'OldPass#26');
+    await user.type(screen.getByLabelText(/New Password/i), 'Town#2a');
+    await user.type(screen.getByLabelText(/Confirm Password/i), 'Town#2a');
+    await user.click(screen.getByRole('button', { name: /Save New Password/i }));
+    expect(await screen.findByText(/Password must be at least 8 characters long/i)).toBeInTheDocument();
+    expect(pwSpy).not.toHaveBeenCalled();
+
+    await user.clear(screen.getByLabelText(/New Password/i));
+    await user.clear(screen.getByLabelText(/Confirm Password/i));
+    await user.type(screen.getByLabelText(/New Password/i), 'Town#26a');
+    await user.type(screen.getByLabelText(/Confirm Password/i), 'Town#26a');
+    await user.click(screen.getByRole('button', { name: /Save New Password/i }));
+    await waitFor(() => expect(pwSpy).toHaveBeenCalledTimes(1));
+    first.unmount();
+
+    // 2. Citizen + open & disabled modes (15-char policy; disabled registration still allows existing password change; 14 rejected, exact 15 accepted)
+    for (const regAvail of [true, false]) {
+      pwSpy.mockClear();
+      vi.spyOn(authApi, 'fetchRegistrationConfig').mockResolvedValue({
+        registration_available: regAvail,
+        invite_code_required: false,
+        password_min_length: 15,
+        require_password_complexity: false,
+      });
+      const second = renderForm();
+      expect(await screen.findByText(/Use 15 to 128 characters/i)).toBeInTheDocument();
+      await user.type(screen.getByLabelText(/Current Password/i), 'OldPass#26');
+      await user.type(screen.getByLabelText(/New Password/i), 'AdminPass2026!');
+      await user.type(screen.getByLabelText(/Confirm Password/i), 'AdminPass2026!');
+      await user.click(screen.getByRole('button', { name: /Save New Password/i }));
+      expect(await screen.findByText(/Password must be at least 15 characters long/i)).toBeInTheDocument();
+      expect(pwSpy).not.toHaveBeenCalled();
+
+      await user.clear(screen.getByLabelText(/New Password/i));
+      await user.clear(screen.getByLabelText(/Confirm Password/i));
+      await user.type(screen.getByLabelText(/New Password/i), 'AdminPass2026!a');
+      await user.type(screen.getByLabelText(/Confirm Password/i), 'AdminPass2026!a');
+      await user.click(screen.getByRole('button', { name: /Save New Password/i }));
+      await waitFor(() => expect(pwSpy).toHaveBeenCalledTimes(1));
+      second.unmount();
+    }
+
+    // 3. Admin and Field Worker always require exact 15 chars even when registration mode is testing (8 chars)
+    const workerUser: AuthUser = { ...CITIZEN_USER, id: '333', role: 'field_worker', email: 'w@example.com' };
+    for (const privUser of [ADMIN_USER, workerUser]) {
+      pwSpy.mockClear();
+      vi.spyOn(authApi, 'fetchCurrentUser').mockResolvedValue({ user: privUser, csrf_token: 'csrf-p' });
+      vi.spyOn(authApi, 'fetchRegistrationConfig').mockResolvedValue({
+        registration_available: true,
+        invite_code_required: false,
+        password_min_length: 8,
+        require_password_complexity: true,
+      });
+      const v = renderForm();
+      expect(await screen.findByText(/Use 15 to 128 characters/i)).toBeInTheDocument();
+      await user.type(screen.getByLabelText(/Current Password/i), 'Current-Passphrase-2026!');
+      await user.type(screen.getByLabelText(/New Password/i), 'AdminPass2026!');
+      await user.type(screen.getByLabelText(/Confirm Password/i), 'AdminPass2026!');
+      await user.click(screen.getByRole('button', { name: /Save New Password/i }));
+      expect(await screen.findByText(/Password must be at least 15 characters long/i)).toBeInTheDocument();
+      expect(pwSpy).not.toHaveBeenCalled();
+
+      await user.clear(screen.getByLabelText(/New Password/i));
+      await user.clear(screen.getByLabelText(/Confirm Password/i));
+      await user.type(screen.getByLabelText(/New Password/i), 'AdminPass2026!a');
+      await user.type(screen.getByLabelText(/Confirm Password/i), 'AdminPass2026!a');
+      await user.click(screen.getByRole('button', { name: /Save New Password/i }));
+      await waitFor(() => expect(pwSpy).toHaveBeenCalledTimes(1));
+      v.unmount();
+    }
   });
 });

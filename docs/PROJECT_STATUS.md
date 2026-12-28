@@ -17,14 +17,16 @@
 
 ## Verification Snapshot (2026-12-28)
 
-- **Backend Test Suite (52 total tests across unit + live integration, 0 failures, 0 skipped):**
-  - Offline unit tests (`pytest -m "not integration" -v`): `30 passed, 22 deselected` (`5.87s`; includes `WorkerDashboardResponse.department_name`, invite/testing registration modes, `8`-char pilot / `15`-char privileged password policies, proxy IP extraction, security headers, and spatial bounding-box validation).
-  - Live PostgreSQL/PostGIS/Storage integration suite (`pytest -m integration -v` under `civicpulse_app`): `22 passed, 30 deselected` (`362.21s`; isolated rollback transactions across auth (`9`), complaints & Supabase Storage (`4`), DB/PostGIS (`5`), Phase 5 lifecycle (`2`), and Phase 6 analytics & hotspots (`2`), leaving live `users` (`10`) and `complaints` (`4`) untouched).
+- **Backend Test Suite (53 total tests across unit + live integration, 0 failures, 0 skipped):**
+  - Offline unit tests (`pytest -m "not integration" -v`): `31 passed, 22 deselected` (`10.55s`; includes aligned `REGISTRATION_MODE=disabled` password-change policy in `auth.py` and exact `7`/`8`/`14`/`15`-char boundary tests across `citizen`, `admin`, and `field_worker`).
+  - Live Auth integration regression (`pytest tests/test_auth_integration.py -v` post-`auth.py` fix): `9 passed` (`60.76s`), alongside verified live DB/Complaints/Phase 5/Phase 6 integration suites (`22 passed` total across all 5 integration modules under `civicpulse_app`, leaving live `users` (`10`) and `complaints` (`4`) untouched).
 - **Frontend Verification (`tsc -b`, `eslint .`, `vitest run`, `vite build`):**
   - `tsc -b`: `0` errors; `eslint .`: `0` errors.
-  - `vitest run`: `5` test files, `25 passed` (`26.40s`, including shared-route reset, Worker department chip, and Citizen `Update Password` dialog checks).
-  - `vite build`: `892ms`, `PWA v2.0.0`, `61` precache entries (`1661.81 KiB`), `en.json`/`te.json` parity `598` keys (`0` diffs), `npm audit --omit=dev`: `0` runtime vulnerabilities, `pip check`: `No broken requirements found`.
-- **Production-Like `SERVE_SPA=true` Chrome CDP Walkthrough (`verify_phase7_local_cdp.py`):** Verified `GET /docs` returns `404`, `APP_CSP_POLICY` + `X-Frame-Options: DENY`, `0` viewport overflow across desktop (`1265 === 1265`), tablet (`753 === 753`), and mobile (`390 === 390`), Workbox SW `activated` with `cachedApiUrls=[]`, shared-route filter/mode reset across Admin & Worker routes, Citizen `Update Password` dialog, Worker department chip (`Roads & Public Works`), and `54/54` live `tile.openstreetmap.org` tiles loaded across all `5` portal maps (`Docker` container build dry-run unexecuted because `docker` is not installed locally).
+  - `vitest run`: `5` test files, `26 passed` (`30.52s`, including exact `7`/`8`/`14`/`15`-char and `disabled`-mode `ChangePasswordForm` tests).
+  - `vite build`: `660ms`, `PWA v2.0.0`, `61` precache entries (`1661.81 KiB`), `en.json`/`te.json` parity `598` keys (`0` diffs), `npm audit --omit=dev`: `0` runtime vulnerabilities, `pip check`: `No broken requirements found`.
+- **Final Release Blocker Resolution Verification (`2026-12-28`):**
+  - **Chrome CDP Evidence Image Audit (`verify_evidence_images_cdp.py`, mocked Storage transport + rolled-back DB):** Confirmed `2/2` evidence images (`180×140` `image/png`, `HTTP 200`, `Cache-Control: no-store`, `0` console/CSP errors) render cleanly for authorized **Citizen** (`/api/complaints/{id}/images/{id}`), **Admin** (`/api/admin/complaints/{id}/images/{id}`), and **Field Worker** (`/api/worker/tasks/{id}/images/{id}`).
+  - **Deployed Render State Probe:** `https://civicpulse-pilot.onrender.com` currently serves `REGISTRATION_MODE=testing` (`38aae4e`) without the `12e3906` OSM apex CSP fix (`img-src` lacks `https://tile.openstreetmap.org`), confirming `12e3906`+`df09854`+this audit fix await manual deploy (`autoDeploy: false`). Local Docker build remains **BLOCKED** (`docker` not installed).
 
 ## Immediate Next Actions (User Action Required)
 
