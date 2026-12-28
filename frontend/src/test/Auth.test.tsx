@@ -443,4 +443,60 @@ describe('CivicPulse Authentication, RBAC & Multilingual UI', () => {
     expect(document.documentElement.lang).toBe('te');
     expect(window.localStorage.getItem('civicpulse_language')).toBe('te');
   });
+
+  it('supports temporary testing mode without invite field, checks 8-char password, and translates notice to Telugu', { timeout: 15000 }, async () => {
+    vi.spyOn(authApi, 'fetchCurrentUser').mockRejectedValue(
+      new Error('Unauthenticated'),
+    );
+    vi.spyOn(authApi, 'fetchRegistrationConfig').mockResolvedValue({
+      registration_available: true,
+      invite_code_required: false,
+      password_min_length: 8,
+      require_password_complexity: true,
+    });
+    const registerSpy = vi.spyOn(authApi, 'registerCitizen').mockResolvedValue({
+      user: CITIZEN_USER,
+      message: 'Account created successfully.',
+    });
+
+    const user = userEvent.setup();
+    renderApp('/register');
+
+    expect(
+      await screen.findByText(/Temporary Testing Registration Active/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Pilot Invite Code/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Controlled Demonstration Notice/i)).not.toBeInTheDocument();
+
+    await user.type(await screen.findByLabelText(/Full Name/i), 'Testing Citizen');
+    await user.type(screen.getByLabelText(/Email Address/i), 'testing@example.com');
+
+    // Exactly 8 valid chars ("Town#26a") satisfies all 5 green checkmarks
+    const pwInput = screen.getByLabelText(/^Password/i);
+    const confirmInput = screen.getByLabelText(/Confirm Password/i);
+    await user.type(pwInput, 'Town#26a');
+    await user.type(confirmInput, 'Town#26a');
+
+    expect(screen.getByText('At least 8 characters').closest('li')).toHaveAttribute('data-met', 'true');
+    expect(screen.getByText('At least one uppercase letter (A-Z)').closest('li')).toHaveAttribute('data-met', 'true');
+    expect(screen.getByText('At least one lowercase letter (a-z)').closest('li')).toHaveAttribute('data-met', 'true');
+    expect(screen.getByText('At least one number (0-9)').closest('li')).toHaveAttribute('data-met', 'true');
+    expect(screen.getByText(/At least one special character/i).closest('li')).toHaveAttribute('data-met', 'true');
+
+    // Switch to Telugu cleanly before submitting to verify testing notice translation
+    await user.click(screen.getByRole('combobox', { name: 'Language' }));
+    await user.click(await screen.findByRole('option', { name: /తెలుగు/i }));
+    expect(
+      await screen.findByText(/తాత్కాలిక పరీక్షా నమోదు అందుబాటులో ఉంది/),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'ఖాతా సృష్టించండి' }));
+    await waitFor(() => {
+      expect(registerSpy).toHaveBeenCalledWith({
+        full_name: 'Testing Citizen',
+        email: 'testing@example.com',
+        password: 'Town#26a',
+      });
+    });
+  });
 });

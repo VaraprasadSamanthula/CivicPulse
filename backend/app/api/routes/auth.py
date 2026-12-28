@@ -96,12 +96,12 @@ def get_registration_config(
 ) -> RegistrationConfigResponse:
     """Return secret-free citizen registration availability status."""
     _apply_no_store_headers(response)
-    invite_required = settings.invite_code_required
+    pilot_policy = settings.citizen_pilot_password_policy_required
     return RegistrationConfigResponse(
         registration_available=settings.registration_available,
-        invite_code_required=invite_required,
-        password_min_length=8 if invite_required else 15,
-        require_password_complexity=invite_required,
+        invite_code_required=settings.invite_code_required,
+        password_min_length=8 if pilot_policy else 15,
+        require_password_complexity=pilot_policy,
     )
 
 
@@ -151,7 +151,7 @@ def register_citizen(
 
     normalized_email = normalize_email(str(payload.email))
     password_policy: PasswordPolicyKind = (
-        "citizen_pilot" if settings.invite_code_required else "privileged"
+        "citizen_pilot" if settings.citizen_pilot_password_policy_required else "privileged"
     )
     try:
         password_hash = hash_password(payload.password, policy=password_policy)

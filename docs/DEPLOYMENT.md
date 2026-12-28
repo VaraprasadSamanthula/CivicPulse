@@ -43,7 +43,7 @@ Verify exact variable names in `backend/app/core/config.py`:
 | `ENABLE_API_DOCS` | `false` | Disables `/docs`, `/redoc`, and `/openapi.json` in production/staging while keeping them enabled locally. |
 | `TRUSTED_PROXY_COUNT` | `1` | Strips Render's single trusted edge proxy hop from `X-Forwarded-For`. |
 | `TRUSTED_PROXY_CIDRS` | `[]` | Optional CIDR allowlist of trusted edge proxies when known. |
-| `REGISTRATION_MODE` | `invite` | `disabled` \| `invite` \| `open`. Production defaults to `invite` and fails closed if `PILOT_INVITE_CODE` is missing/short. |
+| `REGISTRATION_MODE` | `invite` | `disabled` \| `invite` \| `testing` \| `open`. Production defaults to `invite` and fails closed if `PILOT_INVITE_CODE` is missing/short. `testing` allows temporary citizen signups without an invite code (`8`-char complexity still enforced) — never leave `testing` active after functional testing on a public URL. |
 | `PILOT_INVITE_CODE` | Private `>= 12`-char secret | Configured via `sync: false` in Render Dashboard. Never commit to Git or place in `VITE_*` variables. |
 
 ---
@@ -68,6 +68,9 @@ Verify exact variable names in `backend/app/core/config.py`:
 - **Privacy & Minimal PII:** Collects only name, normalized email, password hash, complaint details, coordinates, and optional photos; community endpoints expose coarse ~110 m projections without reporter PII, and spatial analytics require `k >= 5` aggregation.
 - **Location & Camera Permissions:** Requested strictly upon explicit user interaction (`Use My Location` / file capture) with manual map and file-picker fallbacks.
 - **Evidence Visibility & Retention:** Citizen uploads are EXIF-stripped and private (`complaint-images`); worker resolution photos remain hidden until admin approval (`404` prior). Operational records avoid hard-delete cascades (`is_active=false` for account deactivation; manual SQL export recommended before major releases since Supabase Free Plan includes no automated backups).
+- **Temporary Testing Enrollment (`REGISTRATION_MODE=testing`):**
+  - When temporarily verifying citizen flows without distributing `PILOT_INVITE_CODE`, set `REGISTRATION_MODE=testing` in Render `Environment` (keeping `DATABASE_URL` as `civicpulse_app`, CSRF, rate limits, Argon2id, and `8`-char complexity intact).
+  - **Important Public-URL Warning:** Enabling `REGISTRATION_MODE=testing` on a publicly accessible URL allows **anyone** who visits the site to register a `citizen` account (rate-limited by IP). Switch `REGISTRATION_MODE` back to `invite` (with `PILOT_INVITE_CODE` set) or `disabled` before launching the controlled pilot.
 - **Restricted Enrollment & Invite-Code Rotation (`REGISTRATION_MODE=invite`):**
   - Generate a strong secret locally: `python -c "import secrets; print(secrets.token_urlsafe(18))"`.
   - Set `REGISTRATION_MODE=invite` and `PILOT_INVITE_CODE` privately in Render (`Environment` settings -> `Save, rebuild, and deploy`).

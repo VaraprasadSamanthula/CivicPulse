@@ -109,7 +109,9 @@
     "registrationUnavailableBody": "Citizen self-registration is currently unavailable in this controlled demonstration environment. Existing users can still sign in below.",
     "registrationConfigError": "Unable to verify registration availability right now. Please check your connection and try again.",
     "demoNoticeTitle": "Controlled Demonstration Notice",
-    "demoNoticeBody": "CivicPulse is a demonstration and testing platform, not an official municipal service. Please use sample complaints, dummy names/contact details, non-sensitive sample images, and sample locations, and avoid submitting sensitive personal information."
+    "demoNoticeBody": "CivicPulse is a demonstration and testing platform, not an official municipal service. Please use sample complaints, dummy names/contact details, non-sensitive sample images, and sample locations, and avoid submitting sensitive personal information.",
+    "testingModeNoticeTitle": "Temporary Testing Registration Active",
+    "testingModeNoticeBody": "Citizen registration is temporarily available without an invitation code for application testing. Please use sample complaints, dummy names/contact details, and non-sensitive sample images/locations, and avoid submitting sensitive personal information."
   },
   "validation": {
     "fullNameMin": "Full name must be at least 2 characters.",

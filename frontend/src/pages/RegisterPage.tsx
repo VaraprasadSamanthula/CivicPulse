@@ -86,6 +86,11 @@ export function RegisterPage() {
       ? t('auth.registrationConfigError')
       : null;
   const regConfig = isOnline ? configState.config : null;
+  const isTestingMode = Boolean(
+    regConfig?.registration_available &&
+      !regConfig.invite_code_required &&
+      regConfig.require_password_complexity,
+  );
   const passwordPolicy: PasswordPolicyKind =
     regConfig && (regConfig.require_password_complexity ?? regConfig.invite_code_required)
       ? 'citizen_pilot'
@@ -173,8 +178,14 @@ export function RegisterPage() {
             </Box>
 
             <Alert severity="info" variant="outlined">
-              <AlertTitle>{t('auth.demoNoticeTitle')}</AlertTitle>
-              {t('auth.demoNoticeBody')}
+              <AlertTitle>
+                {isTestingMode
+                  ? t('auth.testingModeNoticeTitle')
+                  : t('auth.demoNoticeTitle')}
+              </AlertTitle>
+              {isTestingMode
+                ? t('auth.testingModeNoticeBody')
+                : t('auth.demoNoticeBody')}
             </Alert>
 
             {configLoading && (

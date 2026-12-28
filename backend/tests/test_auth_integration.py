@@ -714,3 +714,93 @@ def test_citizen_pilot_password_policy_and_legacy_login_compat(
         json={"email": legacy_email, "password": legacy_pw},
     )
     assert legacy_login.status_code == 200
+
+
+def test_testing_registration_mode_live_lifecycle(
+    auth_client: tuple[TestClient, Session],
+) -> None:
+    """REGISTRATION_MODE=testing registers citizens without invite code using 8-char complexity, blocks duplicates & role escalation."""
+    client, db = auth_client
+    base_settings = get_settings()
+
+    testing_settings: Settings = base_settings.model_copy(
+        update={
+            "ENVIRONMENT": "production",
+            "AUTH_CSRF_SECRET": "T" * 40,
+            "COOKIE_SECURE": False,
+            "REGISTRATION_MODE": "testing",
+            "PILOT_INVITE_CODE": "",
+        }
+    )
+    app.dependency_overrides[get_settings] = lambda: testing_settings
+    auth_rate_limiter.reset()
+
+    cfg = client.get("/api/auth/registration-config")
+    assert cfg.status_code == 200
+    assert cfg.json() == {
+        "registration_available": True,
+        "invite_code_required": False,
+        "password_min_length": 8,
+        "require_password_complexity": True,
+    }
+
+    csrf = _get_pre_auth_csrf(client)
+    test_email = f"testing.mode.{uuid.uuid4().hex[:6]}@example.com"
+
+    # Rejects 7-char, missing char classes, common weak, and privileged roles
+    for bad_pw in ("Town#26", "town#26a", "TOWN#26A", "Town#abc", "Town123a", "Password@123"):
+        auth_rate_limiter.reset()
+        r = client.post(
+            "/api/auth/register",
+            headers={"X-CSRF-Token": csrf},
+            json={"full_name": "Testing User", "email": test_email, "password": bad_pw},
+        )
+        assert r.status_code == 422
+
+    for bad_role in ("admin", "field_worker"):
+        esc = client.post(
+            "/api/auth/register",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "full_name": "Esc User",
+                "email": test_email,
+                "password": "Town#26a",
+                "role": bad_role,
+            },
+        )
+        assert esc.status_code == 422
+
+    # Exactly 8 valid chars registers citizen without invite code
+    auth_rate_limiter.reset()
+    ok_res = client.post(
+        "/api/auth/register",
+        headers={"X-CSRF-Token": csrf},
+        json={"full_name": "Testing Citizen", "email": test_email, "password": "Town#26a"},
+    )
+    assert ok_res.status_code == 201
+    assert ok_res.json()["user"]["role"] == "citizen"
+
+    # Duplicate email conflict still enforced
+    dup_res = client.post(
+        "/api/auth/register",
+        headers={"X-CSRF-Token": csrf},
+        json={"full_name": "Duplicate Testing", "email": test_email.upper(), "password": "Town#26a"},
+    )
+    assert dup_res.status_code == 409
+
+    # Citizen login and password change respect 8-char complexity; admin/worker stay 15-char
+    login_res = client.post(
+        "/api/auth/login",
+        headers={"X-CSRF-Token": _get_pre_auth_csrf(client)},
+        json={"email": test_email, "password": "Town#26a"},
+    )
+    assert login_res.status_code == 200
+    sess_csrf = login_res.json()["csrf_token"]
+    pw_change = client.post(
+        "/api/auth/change-password",
+        headers={"X-CSRF-Token": sess_csrf},
+        json={"current_password": "Town#26a", "new_password": "NewPw#9z"},
+    )
+    assert pw_change.status_code == 200
+
+    assert db.execute(select(User.role).where(User.email == test_email)).scalar_one() == "citizen"

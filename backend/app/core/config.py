@@ -85,7 +85,7 @@ class Settings(BaseSettings):
     AUTH_LOGIN_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=300, ge=10, le=3600)
     AUTH_REGISTER_RATE_LIMIT_MAX_ATTEMPTS: int = Field(default=5, ge=1, le=100)
     AUTH_REGISTER_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=600, ge=10, le=3600)
-    REGISTRATION_MODE: Literal["disabled", "invite", "open"] = "invite"
+    REGISTRATION_MODE: Literal["disabled", "invite", "testing", "open"] = "invite"
     PILOT_INVITE_CODE: str = Field(default="", repr=False)
 
     # Phase 4: Private Supabase Storage, image limits, and geospatial thresholds
@@ -224,7 +224,7 @@ class Settings(BaseSettings):
         return self.ENVIRONMENT not in ("production", "staging")
 
     @property
-    def effective_registration_mode(self) -> Literal["disabled", "invite", "open"]:
+    def effective_registration_mode(self) -> Literal["disabled", "invite", "testing", "open"]:
         """Resolve runtime registration mode while failing closed when invite secrets are missing."""
         if self.REGISTRATION_MODE == "disabled":
             return "disabled"
@@ -232,6 +232,8 @@ class Settings(BaseSettings):
             if len(self.PILOT_INVITE_CODE.strip()) < PILOT_INVITE_MIN_LENGTH:
                 return "disabled"
             return "invite"
+        if self.REGISTRATION_MODE == "testing":
+            return "testing"
         return "open"
 
     @property
@@ -243,6 +245,11 @@ class Settings(BaseSettings):
     def invite_code_required(self) -> bool:
         """Return True when citizen registration enforces a pilot invite code."""
         return self.effective_registration_mode == "invite"
+
+    @property
+    def citizen_pilot_password_policy_required(self) -> bool:
+        """Return True for invite and testing modes using the 8-char complexity citizen policy."""
+        return self.effective_registration_mode in ("invite", "testing")
 
     def get_migration_database_url(self) -> str | None:
         """Return the migration connection URL, falling back to DATABASE_URL."""

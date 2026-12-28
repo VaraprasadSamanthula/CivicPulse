@@ -335,3 +335,58 @@ def test_citizen_pilot_and_privileged_password_policies() -> None:
     # Rehash helper preserves login compatibility for legacy passwords without applying composition checks
     legacy_hash = rehash_verified_password("legacyonlylowercase")
     assert verify_password("legacyonlylowercase", legacy_hash)[0] is True
+
+
+def test_testing_registration_mode_settings_and_endpoint_contract() -> None:
+    """Testing mode requires no invite code, exposes 8-char complexity contract, and is never default."""
+    auth_rate_limiter.reset()
+    prod_default = Settings(_env_file=None, ENVIRONMENT="production", AUTH_CSRF_SECRET="T" * 40)
+    assert prod_default.REGISTRATION_MODE != "testing"
+    assert prod_default.effective_registration_mode == "disabled"
+
+    testing_settings = Settings(
+        _env_file=None,
+        ENVIRONMENT="production",
+        AUTH_CSRF_SECRET="T" * 40,
+        REGISTRATION_MODE="testing",
+        PILOT_INVITE_CODE="",
+    )
+    assert testing_settings.effective_registration_mode == "testing"
+    assert testing_settings.registration_available is True
+    assert testing_settings.invite_code_required is False
+    assert testing_settings.citizen_pilot_password_policy_required is True
+
+    dummy_db = MagicMock()
+    app = create_application(testing_settings)
+    app.dependency_overrides[get_settings] = lambda: testing_settings
+    app.dependency_overrides[get_db] = lambda: dummy_db
+    client = TestClient(app, base_url="https://testserver")
+
+    try:
+        cfg = client.get("/api/auth/registration-config")
+        assert cfg.status_code == 200
+        assert cfg.headers.get("cache-control") == "no-store"
+        assert cfg.json() == {
+            "registration_available": True,
+            "invite_code_required": False,
+            "password_min_length": 8,
+            "require_password_complexity": True,
+        }
+
+        csrf = client.get("/api/auth/csrf").json()["csrf_token"]
+        for bad_pw in ("Town#26", "town#26a", "TOWN#26A", "Town#abc", "Town123a", "Password@123"):
+            auth_rate_limiter.reset()
+            r = client.post(
+                "/api/auth/register",
+                headers={"X-CSRF-Token": csrf},
+                json={
+                    "full_name": "Testing Citizen",
+                    "email": "testing@example.com",
+                    "password": bad_pw,
+                },
+            )
+            assert r.status_code == 422, f"Expected 422 for {bad_pw!r}, got {r.status_code}"
+        dummy_db.add.assert_not_called()
+    finally:
+        auth_rate_limiter.reset()
+        app.dependency_overrides.clear()

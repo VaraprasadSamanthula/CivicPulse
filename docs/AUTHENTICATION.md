@@ -12,7 +12,7 @@ JWT tokens and browser storage (`localStorage` / `sessionStorage`) are intention
 
 - **Algorithm:** Argon2id (`time_cost=3`, `memory_cost=65536` [64 MiB], `parallelism=2`, `hash_len=32`, `salt_len=16`).
 - **Policy:**
-  - **Invite-Only Pilot Citizens (`REGISTRATION_MODE=invite`):** Minimum **8 characters**, maximum **128 characters**, requiring at least one uppercase letter, lowercase letter, number, and special character, while rejecting common/easily guessed passwords.
+  - **Invite-Only & Temporary Testing Citizens (`REGISTRATION_MODE=invite` or `testing`):** Minimum **8 characters**, maximum **128 characters**, requiring at least one uppercase letter, lowercase letter, number, and special character, while rejecting common/easily guessed passwords.
   - **Administrators, Field Workers & Unrestricted Public Registration (`REGISTRATION_MODE=open`):** Minimum **15 characters**, maximum **128 characters** (no silent truncation; passphrases and password managers are encouraged).
   - **Login Compatibility:** Existing accounts authenticate cleanly without retroactive composition rejection (`rehash_verified_password` refreshes outdated Argon2id parameters without re-running registration composition checks).
 - **Email Normalization:** All emails are validated via `EmailStr` (`email-validator`), trimmed, and lowercased (`email = lower(email)` enforced in ORM and PostgreSQL `CHECK` constraint).
@@ -39,8 +39,8 @@ JWT tokens and browser storage (`localStorage` / `sessionStorage`) are intention
 | Method | Path | Access | Description |
 |---|---|---|---|
 | `GET` | `/api/auth/csrf` | Public | Issues signed pre-auth double-submit CSRF cookie and JSON token (`Cache-Control: no-store`). |
-| `GET` | `/api/auth/registration-config` | Public | Returns non-sensitive booleans (`registration_available`, `invite_code_required`) without exposing secrets (`Cache-Control: no-store`). |
-| `POST` | `/api/auth/register` | Public + Pre-Auth CSRF + Rate Limit | Registers a `citizen` account (`201`) when enabled; validates `PILOT_INVITE_CODE` in `invite` mode (`403` fail-closed), rejects role escalation (`422`) and duplicates (`409`). |
+| `GET` | `/api/auth/registration-config` | Public | Returns non-sensitive registration availability and password policy metadata (`registration_available`, `invite_code_required`, `password_min_length`, `require_password_complexity`) without exposing secrets (`Cache-Control: no-store`). |
+| `POST` | `/api/auth/register` | Public + Pre-Auth CSRF + Rate Limit | Registers a `citizen` account (`201`) when enabled (`invite`, `testing`, or `open`); validates `PILOT_INVITE_CODE` only in `invite` mode (`403` fail-closed), enforces `8`-char complexity (`invite`/`testing`) or `15`-char min (`open`), rejects role escalation (`422`) and duplicates (`409`). |
 | `POST` | `/api/auth/login` | Public + Pre-Auth CSRF + Rate Limit | Authenticates credentials, enforces active account status, creates DB session, sets HTTP-only cookie, returns safe user + session CSRF token (`200`). |
 | `POST` | `/api/auth/logout` | Origin/JSON + Session CSRF (when active) | Revokes active DB session and clears cookies (`200`). |
 | `GET` | `/api/auth/me` | Authenticated | Validates cookie session & active user; returns safe user + session CSRF token (`200` or `401`). |

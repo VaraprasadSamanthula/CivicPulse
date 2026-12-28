@@ -41,6 +41,7 @@ services:
         value: "5"
       - key: SUPABASE_STORAGE_BUCKET
         value: complaint-images
+      # Modes: disabled | invite | testing | open (keep invite as production default)
       - key: REGISTRATION_MODE
         value: invite
       - key: PILOT_INVITE_CODE
